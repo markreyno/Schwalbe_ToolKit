@@ -42,8 +42,9 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
         "counter",
         "pallet-label-printer",
         "picker-water",
+        "inventory",
     ]
-    assert sum(tool["available"] for tool in tools) == 8
+    assert sum(tool["available"] for tool in tools) == 9
 
     counter = client.get("/api/tools/counter")
     assert counter.status_code == 200
