@@ -1,6 +1,9 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { containerDatabaseUrl, ensurePostgres } from './database.mjs';
 import { pythonPath } from './python.mjs';
+
+ensurePostgres();
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const server = spawn(pythonPath(root), ['-m', 'uvicorn', 'api.main:app', '--host', '127.0.0.1', '--port', '8787'], {
@@ -9,7 +12,7 @@ const server = spawn(pythonPath(root), ['-m', 'uvicorn', 'api.main:app', '--host
   env: {
     ...process.env,
     TOOLKIT_WEB_ENV: 'development',
-    DATABASE_URL: process.env.DATABASE_URL?.trim() || 'postgresql:///schwalbe_toolkit'
+    DATABASE_URL: process.env.DATABASE_URL?.trim() || containerDatabaseUrl
   }
 });
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js'], {

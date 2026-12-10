@@ -5,7 +5,8 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
-LOCAL_DATABASE_URL = "postgresql:///schwalbe_toolkit"
+# Matches web/docker-compose.yml. The container listens on localhost only.
+LOCAL_DATABASE_URL = "postgresql://schwalbe:schwalbe@127.0.0.1:5432/schwalbe_toolkit"
 _pool: ConnectionPool | None = None
 
 

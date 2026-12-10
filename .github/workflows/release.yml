@@ -52,22 +52,11 @@ jobs:
 
   website:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: schwalbe
-          POSTGRES_PASSWORD: schwalbe
-          POSTGRES_DB: schwalbe_toolkit
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - uses: actions/checkout@v4
+      - name: Start PostgreSQL
+        working-directory: web
+        run: docker compose up -d --wait
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

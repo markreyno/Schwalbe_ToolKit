@@ -19,7 +19,7 @@ If Python is not on PATH, set `$env:PYTHON_PATH` to its executable before runnin
 
 ## Website
 
-The tool hub is also a React website in `web/`. It keeps the desktop hub layout. A FastAPI service reads and writes PostgreSQL: tool names, descriptions, welcome copy, and the test notification.
+The tool hub is also a React website in `web/`. It keeps the desktop hub layout. A FastAPI service reads and writes PostgreSQL: tool names, descriptions, welcome copy, and the test notification. PostgreSQL runs in Docker.
 
 ```powershell
 cd web
@@ -29,9 +29,11 @@ npm install
 npm run dev
 ```
 
-Create a database named `schwalbe_toolkit` and open http://127.0.0.1:5174. During development the API uses `postgresql:///schwalbe_toolkit` when `DATABASE_URL` is unset. Set `DATABASE_URL` to another PostgreSQL connection string to use that server instead. The API applies `web/migrations` when it starts. Do not commit that connection string.
+Install Docker, then run `npm run dev` from `web/`. That starts the PostgreSQL container when `DATABASE_URL` is unset and opens http://127.0.0.1:5174. The container listens on `127.0.0.1:5432`. Stop any other PostgreSQL server already using that port. The database name, user, and password are `schwalbe_toolkit`, `schwalbe`, and `schwalbe`. Those values belong to this local container. The API applies `web/migrations` when it starts.
 
-`npm test` inside `web/` checks the catalog, search, and notification routes against PostgreSQL. `npm run build` typechecks and builds the pages. `npm start` serves the built site and the FastAPI routes together, and it requires `DATABASE_URL`.
+Set `DATABASE_URL` to use another PostgreSQL server instead of the container. `npm test` inside `web/` starts the container when `DATABASE_URL` is unset and checks the catalog, search, and notification routes. `npm run build` typechecks and builds the pages. `npm start` serves the built site and the FastAPI routes together, and it requires `DATABASE_URL`.
+
+`npm run db:stop` inside `web/` stops the container. Saved rows stay in the Docker volume. `docker compose down -v` from `web/` removes that volume.
 
 ## Build and verify
 
