@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.errors import UniqueViolation
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from api.access import access_decision, remote_auth_enabled
 from api.db import close_pool, connection, open_pool
 
 TOOL_ID = re.compile(r"^[a-z0-9-]{1,64}$")
@@ -61,6 +62,11 @@ async def security_headers(request: Request, call_next):
         length = request.headers.get("content-length")
         if length is not None and length.isdigit() and int(length) > MAX_BODY:
             return JSONResponse({"error": "Request body is too large."}, status_code=413)
+    denied = access_decision(request)
+    if denied is not None:
+        denied.headers["x-content-type-options"] = "nosniff"
+        denied.headers["cache-control"] = "no-store"
+        return denied
     response = await call_next(request)
     response.headers["x-content-type-options"] = "nosniff"
     response.headers["referrer-policy"] = "same-origin"
@@ -267,6 +273,23 @@ def dismiss_announcement(announcement_id: str, request: Request) -> None:
         ).fetchone()
     if row is None:
         raise HTTPException(404, "Notification was not found.")
+
+
+@app.get("/api/access/me")
+def access_me(request: Request) -> dict:
+    identity = getattr(request.state, "identity", None)
+    if identity is None:
+        return {"authenticated": False}
+    return {"authenticated": True, "email": identity.email, "role": identity.role}
+
+
+@app.get("/api/admin/status")
+def admin_status(request: Request) -> dict:
+    if remote_auth_enabled():
+        identity = getattr(request.state, "identity", None)
+        if identity is None or identity.role != "admin":
+            raise HTTPException(403, "This action requires an administrator.")
+    return {"ok": True, "remoteAuth": remote_auth_enabled()}
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])

@@ -31,6 +31,7 @@ jobs:
           $version = (Get-Content package.json | ConvertFrom-Json).version
           if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag must match package.json version' }
       - run: npm test
+      - run: npm run test:remote
       - run: npm run package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
