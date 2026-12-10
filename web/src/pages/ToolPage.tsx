@@ -1,0 +1,50 @@
+import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
+import { api } from '../api';
+import { toolIcon } from '../icons';
+import type { Tool } from '../types';
+
+export function ToolPage() {
+  const { id = '' } = useParams();
+  const tools = useQuery({ queryKey: ['tools'], queryFn: () => api<Tool[]>('/api/tools') });
+  const tool = tools.data?.find(item => item.id === id);
+
+  if (tools.isPending) return <p className="status-line" role="status">Loading tool…</p>;
+  if (tools.isError) {
+    return (
+      <div className="error-panel" role="alert">
+        <div>
+          <strong>This tool could not be loaded.</strong>
+          <p>The workspace database did not answer.</p>
+          <button type="button" onClick={() => { void tools.refetch(); }}>Try again</button>
+        </div>
+      </div>
+    );
+  }
+  if (!tool) {
+    return (
+      <>
+        <h1>Tool not found</h1>
+        <Link to="/">Return to the tool hub</Link>
+      </>
+    );
+  }
+
+  const Icon = toolIcon(tool.icon);
+  return (
+    <>
+      <Link className="back-link" to="/"><ArrowLeft size={17} /> All tools</Link>
+      <header className="counter-heading">
+        <div className="tool-icon"><Icon size={30} strokeWidth={1.7} /></div>
+        <div>
+          <p className="eyebrow">{tool.category}</p>
+          <h1>{tool.name}</h1>
+        </div>
+        <span className={`badge ${tool.available ? 'green' : ''}`}>{tool.available ? 'Available' : 'Coming later'}</span>
+      </header>
+      <p className="subtitle">{tool.description}</p>
+      <p className="tool-detail-note">This tool runs in the Schwalbe ToolKit desktop app. The website keeps the same hub, and this page is read from the workspace database.</p>
+    </>
+  );
+}

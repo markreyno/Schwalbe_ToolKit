@@ -1,0 +1,321 @@
+import os
+import re
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from psycopg.errors import UniqueViolation
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from api.access import access_decision, remote_auth_enabled
+from api.db import close_pool, connection, open_pool
+
+TOOL_ID = re.compile(r"^[a-z0-9-]{1,64}$")
+ANNOUNCEMENT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+DIST = os.path.join(os.path.dirname(__file__), "..", "dist")
+DIST = os.path.abspath(DIST)
+MAX_BODY = 1024
+CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+DEMO = {
+    "kind": "demo",
+    "tag": "DEMO NOTIFICATION",
+    "title": "1 picker needs water",
+    "subject": "Demo Picker · Watering overdue",
+    "detail": "This is a test announcement. Your picker schedules have not changed.",
+}
+
+production = os.environ.get("TOOLKIT_WEB_ENV") == "production"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    open_pool()
+    yield
+    close_pool()
+
+
+app = FastAPI(
+    title="Schwalbe ToolKit",
+    docs_url=None if production else "/docs",
+    redoc_url=None,
+    openapi_url=None if production else "/openapi.json",
+    lifespan=lifespan,
+)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    message = exc.detail if isinstance(exc.detail, str) else "The workspace could not complete that request."
+    return JSONResponse({"error": message}, status_code=exc.status_code)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_request: Request, _exc: Exception) -> JSONResponse:
+    print("Request failed")
+    return JSONResponse({"error": "The workspace could not complete that request."}, status_code=500)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    if request.method == "POST" and request.url.path.startswith("/api/"):
+        length = request.headers.get("content-length")
+        if length is not None and length.isdigit() and int(length) > MAX_BODY:
+            return JSONResponse({"error": "Request body is too large."}, status_code=413)
+    denied = access_decision(request)
+    if denied is not None:
+        denied.headers["x-content-type-options"] = "nosniff"
+        denied.headers["cache-control"] = "no-store"
+        return denied
+    response = await call_next(request)
+    response.headers["x-content-type-options"] = "nosniff"
+    response.headers["referrer-policy"] = "same-origin"
+    if request.url.path.startswith("/api/"):
+        response.headers["cache-control"] = "no-store"
+    elif production:
+        response.headers["content-security-policy"] = CSP
+    return response
+
+
+def allows_write(request: Request) -> bool:
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site in {"same-origin", "none"}
+    origin = request.headers.get("origin")
+    if origin is None or origin == "null":
+        return False
+    try:
+        return origin_host(origin) == request.headers.get("host")
+    except ValueError:
+        return False
+
+
+def origin_host(origin: str) -> str:
+    from urllib.parse import urlparse
+
+    parsed = urlparse(origin)
+    if not parsed.scheme or not parsed.netloc:
+        raise ValueError(origin)
+    return parsed.netloc
+
+
+def like_pattern(query: str) -> str:
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def tool_json(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "description": row["description"],
+        "icon": row["icon"],
+        "category": row["category"],
+        "available": bool(row["available"]),
+        "sortOrder": row["sort_order"],
+    }
+
+
+def workspace_json(row: dict) -> dict:
+    return {
+        "eyebrow": row["eyebrow"],
+        "heading": row["heading"],
+        "subtitle": row["subtitle"],
+        "bannerTag": row["banner_tag"],
+        "bannerHeading": row["banner_heading"],
+        "bannerBody": row["banner_body"],
+        "noteTitle": row["note_title"],
+        "noteBody": row["note_body"],
+        "appVersion": row["app_version"],
+    }
+
+
+def announcement_json(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "tag": row["tag"],
+        "title": row["title"],
+        "subject": row["subject"],
+        "detail": row["detail"],
+    }
+
+
+@app.get("/api/health")
+def health() -> dict:
+    with connection() as conn:
+        conn.execute("select 1")
+    return {"ok": True, "engine": "postgresql", "connection": "server"}
+
+
+@app.get("/api/workspace")
+def workspace() -> dict:
+    with connection() as conn:
+        row = conn.execute(
+            """select eyebrow, heading, subtitle, banner_tag, banner_heading, banner_body,
+                      note_title, note_body, app_version
+               from workspace where id = 1"""
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Workspace was not found.")
+    return workspace_json(row)
+
+
+@app.get("/api/tools")
+def tools(q: str = "") -> list[dict]:
+    query = q.strip()
+    if len(query) > 80:
+        raise HTTPException(400, "Search text is too long.")
+    pattern = "" if query == "" else like_pattern(query.lower())
+    with connection() as conn:
+        rows = conn.execute(
+            """select id, name, description, icon, category, available, sort_order
+               from tools
+               where %s = '' or lower(name || ' ' || description || ' ' || category) like %s escape '\\'
+               order by sort_order""",
+            (query, pattern),
+        ).fetchall()
+    return [tool_json(row) for row in rows]
+
+
+@app.get("/api/tools/{tool_id}")
+def tool(tool_id: str) -> dict:
+    if not TOOL_ID.match(tool_id):
+        raise HTTPException(404, "Tool was not found.")
+    with connection() as conn:
+        row = conn.execute(
+            """select id, name, description, icon, category, available, sort_order
+               from tools where id = %s""",
+            (tool_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Tool was not found.")
+    return tool_json(row)
+
+
+@app.get("/api/announcements")
+def announcements() -> list[dict]:
+    with connection() as conn:
+        rows = conn.execute(
+            """select id, kind, tag, title, subject, detail
+               from announcements
+               where dismissed_at is null
+               order by created_at desc"""
+        ).fetchall()
+    return [announcement_json(row) for row in rows]
+
+
+@app.post("/api/announcements")
+async def create_announcement(request: Request):
+    if not allows_write(request):
+        raise HTTPException(403, "This action is only available from the workspace.")
+    if request.headers.get("content-length") in {None, "0"}:
+        body: object = {}
+    else:
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "Request body must be JSON.") from None
+    if not isinstance(body, dict) or body.get("kind") != "demo":
+        raise HTTPException(400, "Only the demo notification can be created.")
+    status, row = save_demo_announcement()
+    return JSONResponse(announcement_json(row), status_code=status)
+
+
+def save_demo_announcement() -> tuple[int, dict]:
+    with connection() as conn:
+        existing = conn.execute(
+            """select id, kind, tag, title, subject, detail
+               from announcements
+               where kind = %s and dismissed_at is null
+               limit 1""",
+            (DEMO["kind"],),
+        ).fetchone()
+        if existing is not None:
+            return 200, existing
+    try:
+        with connection() as conn:
+            inserted = conn.execute(
+                """insert into announcements (id, kind, tag, title, subject, detail)
+                   values (%s, %s, %s, %s, %s, %s)
+                   returning id, kind, tag, title, subject, detail""",
+                (str(uuid4()), DEMO["kind"], DEMO["tag"], DEMO["title"], DEMO["subject"], DEMO["detail"]),
+            ).fetchone()
+    except UniqueViolation:
+        with connection() as conn:
+            raced = conn.execute(
+                """select id, kind, tag, title, subject, detail
+                   from announcements
+                   where kind = %s and dismissed_at is null
+                   limit 1""",
+                (DEMO["kind"],),
+            ).fetchone()
+        if raced is None:
+            raise
+        return 200, raced
+    if inserted is None:
+        raise HTTPException(500, "The workspace could not complete that request.")
+    return 201, inserted
+
+
+@app.post("/api/announcements/{announcement_id}/dismiss", status_code=204)
+def dismiss_announcement(announcement_id: str, request: Request) -> None:
+    if not allows_write(request):
+        raise HTTPException(403, "This action is only available from the workspace.")
+    if not ANNOUNCEMENT_ID.match(announcement_id):
+        raise HTTPException(404, "Notification was not found.")
+    with connection() as conn:
+        row = conn.execute(
+            """update announcements set dismissed_at = now()
+               where id = %s and dismissed_at is null
+               returning id""",
+            (announcement_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Notification was not found.")
+
+
+@app.get("/api/access/me")
+def access_me(request: Request) -> dict:
+    identity = getattr(request.state, "identity", None)
+    if identity is None:
+        return {"authenticated": False}
+    return {"authenticated": True, "email": identity.email, "role": identity.role}
+
+
+@app.get("/api/admin/status")
+def admin_status(request: Request) -> dict:
+    if remote_auth_enabled():
+        identity = getattr(request.state, "identity", None)
+        if identity is None or identity.role != "admin":
+            raise HTTPException(403, "This action requires an administrator.")
+    return {"ok": True, "remoteAuth": remote_auth_enabled()}
+
+
+@app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+def missing_api(path: str) -> None:
+    raise HTTPException(404, "Not found.")
+
+
+def static_file(request_path: str) -> str | None:
+    if not os.path.isdir(DIST):
+        return None
+    relative = "index.html" if request_path in {"", "/"} else request_path.lstrip("/")
+    candidate = os.path.realpath(os.path.join(DIST, relative))
+    root = os.path.realpath(DIST)
+    if candidate != root and not candidate.startswith(root + os.sep):
+        return None
+    if os.path.isfile(candidate):
+        return candidate
+    if os.path.splitext(request_path)[1]:
+        return None
+    index = os.path.join(root, "index.html")
+    return index if os.path.isfile(index) else None
+
+
+@app.get("/{full_path:path}")
+def frontend(full_path: str) -> FileResponse:
+    file = static_file(full_path)
+    if file is None:
+        raise HTTPException(404, "Not found.")
+    return FileResponse(file)

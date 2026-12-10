@@ -1,5 +1,9 @@
 node_modules/
 dist/
+web/node_modules/
+web/dist/
+web/.venv/
+web/.pglite/
 dist-electron/
 build/
 release/
