@@ -17,6 +17,22 @@ npm run dev
 
 If Python is not on PATH, set `$env:PYTHON_PATH` to its executable before running the app. React changes update live; restart the development command after changing Electron or preload code.
 
+## Website
+
+The tool hub is also a React website in `web/`. It keeps the desktop hub layout. A FastAPI service reads and writes PostgreSQL: tool names, descriptions, welcome copy, and the test notification.
+
+```powershell
+cd web
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+npm install
+npm run dev
+```
+
+Create a database named `schwalbe_toolkit` and open http://127.0.0.1:5174. During development the API uses `postgresql:///schwalbe_toolkit` when `DATABASE_URL` is unset. Set `DATABASE_URL` to another PostgreSQL connection string to use that server instead. The API applies `web/migrations` when it starts. Do not commit that connection string.
+
+`npm test` inside `web/` checks the catalog, search, and notification routes against PostgreSQL. `npm run build` typechecks and builds the pages. `npm start` serves the built site and the FastAPI routes together, and it requires `DATABASE_URL`.
+
 ## Build and verify
 
 ```powershell

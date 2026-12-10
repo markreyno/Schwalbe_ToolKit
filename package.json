@@ -13,6 +13,8 @@
     "build": "tsc --noEmit && vite build && node scripts/build-electron.mjs",
     "start": "electron .",
     "test": "python -m unittest discover -s python/tests -v",
+    "web": "npm --prefix web run dev",
+    "web:test": "npm --prefix web test",
     "test:e2e": "npm run build && playwright test",
     "package": "npm run build && node scripts/package.mjs",
     "package:dir": "npm run build && node scripts/package.mjs --dir"
