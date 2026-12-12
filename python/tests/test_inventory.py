@@ -1,0 +1,344 @@
+import os
+import sys
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fastapi.testclient import TestClient
+from inventory.app import create_app
+from inventory.models import Base
+from inventory.settings import Settings
+
+
+def workbook_bytes(headers, rows):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(headers)
+    for row in rows:
+        sheet.append(row)
+    buffer = BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+class InventoryApiTests(unittest.TestCase):
+    def __init__(self, methodName="runTest", mode="sqlite"):
+        super().__init__(methodName)
+        self.mode = mode
+
+    def setUp(self):
+        if self.mode == "postgres":
+            url = os.environ["INVENTORY_TEST_DATABASE_URL"]
+            if "test" not in url.lower():
+                raise RuntimeError("Refusing to touch a database URL that does not look like a test database.")
+            self.engine = create_engine(url, pool_pre_ping=True)
+            Base.metadata.drop_all(self.engine)
+        else:
+            self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        settings = Settings(
+            database_url="sqlite://" if self.mode == "sqlite" else os.environ["INVENTORY_TEST_DATABASE_URL"],
+            secret="test-secret-value-123",
+            admin_username="admin",
+            admin_password="schwalbe-dev",
+            host="127.0.0.1",
+            port=8080,
+            dev=True,
+            iterations=1000,
+        )
+        self.app = create_app(settings, self.engine)
+        self.client = TestClient(self.app)
+        self.admin = self.login("admin", "schwalbe-dev")
+
+    def tearDown(self):
+        self.client.close()
+        self.engine.dispose()
+
+    def login(self, username, password):
+        response = self.client.post("/api/auth/login", json={"username": username, "password": password})
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        return {"Authorization": "Bearer {}".format(body["token"]), "user": body["user"]}
+
+    def auth(self, session):
+        return {"Authorization": session["Authorization"]}
+
+    def add_product(self, part, description="Road tire", family="Tires", product_type="Passenger", qty=10):
+        response = self.client.post("/api/products", headers=self.auth(self.admin), json={
+            "part_number": part, "description": description, "product_family": family, "product_type": product_type, "expected_qty": qty,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def open_list(self, parts, hide=True, name="Cycle count", family="", product_type=""):
+        created = self.client.post("/api/count-lists", headers=self.auth(self.admin), json={
+            "name": name, "hide_expected": hide, "part_numbers": parts, "product_family": family, "product_type": product_type,
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        opened = self.client.post("/api/count-lists/{}/open".format(created.json()["id"]), headers=self.auth(self.admin))
+        self.assertEqual(opened.status_code, 200, opened.text)
+        return opened.json()
+
+    def employee(self, username="sam.lee"):
+        created = self.client.post("/api/users", headers=self.auth(self.admin), json={
+            "username": username, "password": "warehouse1", "role": "employee", "display_name": "Sam Lee",
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        return self.login(username, "warehouse1")
+
+    def test_health_and_seeded_admin(self):
+        health = self.client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.json()["database"], "postgresql" if self.mode == "postgres" else "sqlite")
+        self.assertEqual([area["code"] for area in health.json()["areas"]], ["WH1_BS", "WH1_OS", "WH2_BS", "WH2_OS"])
+        me = self.client.get("/api/auth/me", headers=self.auth(self.admin))
+        self.assertEqual(me.json()["role"], "admin")
+        self.assertEqual(self.client.post("/api/auth/login", json={"username": "admin", "password": "nope"}).status_code, 401)
+
+    def test_roles_block_admin_actions(self):
+        employee = self.employee()
+        headers = self.auth(employee)
+        self.assertEqual(self.client.get("/api/users", headers=headers).status_code, 403)
+        self.assertEqual(self.client.get("/api/audit", headers=headers).status_code, 403)
+        self.assertEqual(self.client.post("/api/products", headers=headers, json={"part_number": "A1", "expected_qty": 1}).status_code, 403)
+        self.assertEqual(self.client.post("/api/count-lists", headers=headers, json={"name": "Nope", "part_numbers": ["A1"]}).status_code, 403)
+        self.add_product("A1")
+        count_list = self.open_list(["A1"])
+        self.assertEqual(self.client.get("/api/count-lists/{}/export".format(count_list["id"]), headers=headers).status_code, 403)
+        self.assertEqual(self.client.post("/api/count-lists/{}/approve".format(count_list["id"]), headers=headers).status_code, 403)
+        products = self.client.get("/api/products", headers=headers)
+        self.assertNotIn("expected_qty", products.json()["items"][0])
+        self.assertEqual(self.client.get("/api/products", headers=self.auth(self.admin)).json()["items"][0]["expected_qty"], 10)
+
+    def test_scan_registers_racks_shelves_and_stock(self):
+        self.add_product("T-100", "Marathon", "Tires", "Race", 40)
+        missing = self.client.post("/api/locations/scan", headers=self.auth(self.admin), json={"barcode": "RACK-1"})
+        self.assertEqual(missing.status_code, 422)
+        created = self.client.post("/api/locations/scan", headers=self.auth(self.admin), json={"barcode": "RACK-1", "area": "WH1_BS"})
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertTrue(created.json()["created"])
+        self.assertEqual(created.json()["kind"], "rack")
+        self.assertEqual(created.json()["storage"], "pallet")
+        again = self.client.post("/api/locations/scan", headers=self.auth(self.admin), json={"barcode": "rack-1", "area": "WH2_OS"})
+        self.assertFalse(again.json()["created"])
+        self.assertIn("WH1 BS", again.json()["warning"])
+        location_id = created.json()["id"]
+        shelf = self.client.post("/api/locations/scan", headers=self.auth(self.admin), json={"barcode": "SHELF-9", "area": "WH2_OS"}).json()
+        self.assertEqual(shelf["kind"], "shelf")
+        rejected = self.client.post("/api/locations/{}/pallets".format(shelf["id"]), headers=self.auth(self.admin), json={"part_number": "T-100", "quantity": 4, "slot_label": "A"})
+        self.assertEqual(rejected.status_code, 422)
+        first = self.client.post("/api/locations/{}/pallets".format(location_id), headers=self.auth(self.admin), json={"part_number": "T-100", "quantity": 20, "slot_label": "A"})
+        second = self.client.post("/api/locations/{}/pallets".format(location_id), headers=self.auth(self.admin), json={"part_number": "T-100", "quantity": 15, "slot_label": "B"})
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertEqual(len(second.json()["pallets"]), 2)
+        self.assertEqual(sum(pallet["quantity"] for pallet in second.json()["pallets"]), 35)
+        loose = self.client.put("/api/locations/{}/loose".format(shelf["id"]), headers=self.auth(self.admin), json={"part_number": "T-100", "quantity": 3})
+        self.assertEqual(loose.json()["loose"][0]["quantity"], 3)
+        replaced = self.client.put("/api/locations/{}/loose".format(shelf["id"]), headers=self.auth(self.admin), json={"part_number": "T-100", "quantity": 5})
+        self.assertEqual(len(replaced.json()["loose"]), 1)
+        self.assertEqual(replaced.json()["loose"][0]["quantity"], 5)
+        self.assertEqual(self.client.post("/api/locations/scan", headers=self.auth(self.admin), json={"barcode": "OS-1", "area": "WH9"}).status_code, 422)
+        self.assertEqual(first.status_code, 200)
+
+    def test_import_and_filtered_count_list(self):
+        content = workbook_bytes(
+            ["Item Number", "Item Description", "Product Family", "Product Type", "Quantity On Hand"],
+            [["1111", "Front tire", "Tires", "Passenger", 8], ["2222", "Tube", "Tubes", "Race", 2], ["1111", "Duplicate", "Tires", "Passenger", 9], ["", "Blank", "Tires", "Passenger", 1]],
+        )
+        imported = self.client.post("/api/products/import", headers=self.auth(self.admin), files={"file": ("ap-plus.xlsx", content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+        self.assertEqual(imported.status_code, 200, imported.text)
+        self.assertEqual(imported.json()["created"], 2)
+        self.assertEqual(imported.json()["skipped"], 2)
+        updated = self.client.patch("/api/products", headers=self.auth(self.admin), json={"part_number": "2222", "expected_qty": 4, "description": "Butyl tube"})
+        self.assertEqual(updated.json()["expected_qty"], 4)
+        self.assertEqual(updated.json()["description"], "Butyl tube")
+        facets = self.client.get("/api/products/facets", headers=self.auth(self.admin)).json()
+        self.assertIn("Tires", facets["families"])
+        created = self.client.post("/api/count-lists", headers=self.auth(self.admin), json={"name": "Tire family", "hide_expected": True, "product_family": "tires", "product_type": "Passenger"})
+        self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual([item["part_number"] for item in created.json()["items"]], ["1111"])
+        self.assertEqual(created.json()["items"][0]["expected_qty"], 8)
+        self.assertEqual(created.json()["items"][0]["description"], "Front tire")
+        missing = self.client.post("/api/count-lists", headers=self.auth(self.admin), json={"name": "Missing", "part_numbers": ["NOPE"]})
+        self.assertEqual(missing.status_code, 400)
+        combined = self.client.post("/api/count-lists", headers=self.auth(self.admin), json={"name": "Both", "part_numbers": ["2222"], "product_family": "Tires"})
+        self.assertEqual(sorted(item["part_number"] for item in combined.json()["items"]), ["1111", "2222"])
+
+    def test_blind_count_duplicate_recount_and_export(self):
+        self.add_product("T-100", qty=30)
+        self.add_product("T-200", description="Rear", qty=5)
+        employee = self.employee()
+        count_list = self.open_list(["T-100", "T-200"], hide=True)
+        hidden = self.client.get("/api/count-lists/{}".format(count_list["id"]), headers=self.auth(employee))
+        self.assertEqual(hidden.status_code, 200, hidden.text)
+        self.assertNotIn("expected_qty", hidden.json()["items"][0])
+        self.assertNotIn("variance", hidden.json()["items"][0])
+        self.assertNotIn("discrepancies", hidden.json()["totals"])
+        visible = self.client.get("/api/count-lists/{}".format(count_list["id"]), headers=self.auth(self.admin))
+        self.assertEqual(visible.json()["items"][0]["expected_qty"], 30)
+        rack = self.client.post("/api/locations/scan", headers=self.auth(employee), json={"barcode": "WH1-R-4", "area": "WH1_BS"}).json()
+        shelf = self.client.post("/api/locations/scan", headers=self.auth(employee), json={"barcode": "WH2-S-2", "area": "WH2_OS"}).json()
+        bad_team = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Bay team", "member_one": "Sam", "member_two": "Sam", "idempotency_key": "team-same-1",
+            "location_barcode": rack["barcode"], "lines": [{"part_number": "T-100", "quantity": 12, "kind": "pallet", "pallet_key": "1"}],
+        })
+        self.assertEqual(bad_team.status_code, 422)
+        payload = {
+            "team_name": "Bay team", "member_one": "Sam", "member_two": "Riley", "idempotency_key": "submit-pallet-1",
+            "location_barcode": rack["barcode"],
+            "lines": [
+                {"part_number": "T-100", "quantity": 12, "kind": "pallet", "pallet_key": "1"},
+                {"part_number": "T-100", "quantity": 18, "kind": "pallet", "pallet_key": "2"},
+            ],
+        }
+        submitted = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json=payload)
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(len(submitted.json()["entries"]), 2)
+        replay = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json=payload)
+        self.assertTrue(replay.json()["replayed"])
+        self.assertEqual(replay.json()["entries"][0]["id"], submitted.json()["entries"][0]["id"])
+        duplicate = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Bay team", "member_one": "Riley", "member_two": "Sam", "idempotency_key": "submit-pallet-2",
+            "location_barcode": rack["barcode"], "lines": [{"part_number": "T-100", "quantity": 9, "kind": "pallet", "pallet_key": "1"}],
+        })
+        self.assertEqual(duplicate.status_code, 409)
+        loose = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Bay team", "member_one": "Sam", "member_two": "Riley", "idempotency_key": "submit-loose-1",
+            "location_barcode": shelf["barcode"], "lines": [{"part_number": "T-100", "quantity": 4, "kind": "loose"}],
+        })
+        self.assertEqual(loose.status_code, 200, loose.text)
+        wrong_kind = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Bay team", "member_one": "Sam", "member_two": "Riley", "idempotency_key": "submit-wrong-1",
+            "location_barcode": shelf["barcode"], "lines": [{"part_number": "T-200", "quantity": 1, "kind": "pallet", "pallet_key": "1"}],
+        })
+        self.assertEqual(wrong_kind.status_code, 422)
+        missing = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Other pair", "member_one": "Alex", "member_two": "Jordan", "idempotency_key": "submit-zero-1",
+            "lines": [{"part_number": "T-200", "quantity": 0, "kind": "unfound"}],
+        })
+        self.assertEqual(missing.status_code, 200, missing.text)
+        progress = self.client.get("/api/count-lists/{}/progress".format(count_list["id"]), headers=self.auth(self.admin)).json()
+        by_part = {item["part_number"]: item for item in progress["items"]}
+        self.assertEqual(by_part["T-100"]["actual_qty"], 34)
+        self.assertEqual(by_part["T-100"]["variance"], 4)
+        self.assertEqual(by_part["T-200"]["actual_qty"], 0)
+        self.assertEqual(by_part["T-200"]["variance"], -5)
+        self.assertEqual(progress["totals"]["discrepancies"], 2)
+        incomplete = self.client.post("/api/count-lists/{}/approve".format(count_list["id"]), headers=self.auth(self.admin))
+        self.assertEqual(incomplete.status_code, 200, incomplete.text)
+        locked = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Bay team", "member_one": "Sam", "member_two": "Riley", "idempotency_key": "after-approve",
+            "lines": [{"part_number": "T-200", "quantity": 0, "kind": "unfound"}],
+        })
+        self.assertEqual(locked.status_code, 400)
+        exported = self.client.get("/api/count-lists/{}/export".format(count_list["id"]), headers=self.auth(self.admin))
+        self.assertEqual(exported.status_code, 200, exported.text)
+        sheet = load_workbook(BytesIO(exported.content))["Reconciled inventory"]
+        self.assertEqual(sheet["A6"].value, "Part number")
+        self.assertEqual(sheet["E6"].value, "Expected quantity")
+        values = {sheet.cell(row, 1).value: sheet.cell(row, 6).value for row in range(7, 9)}
+        self.assertEqual(values["T-100"], 34)
+        self.assertEqual(values["T-200"], 0)
+
+    def test_recount_replaces_quantities_and_audit_records_changes(self):
+        self.add_product("T-100", qty=10)
+        employee = self.employee("alex.kim")
+        count_list = self.open_list(["T-100"], hide=False, name="Recount me")
+        shown = self.client.get("/api/count-lists/{}".format(count_list["id"]), headers=self.auth(employee)).json()
+        self.assertEqual(shown["items"][0]["expected_qty"], 10)
+        self.client.post("/api/locations/scan", headers=self.auth(employee), json={"barcode": "R-9", "area": "WH2_BS"})
+        self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Night crew", "member_one": "Alex", "member_two": "Kim", "idempotency_key": "night-001",
+            "location_barcode": "R-9", "lines": [{"part_number": "T-100", "quantity": 2, "kind": "pallet", "pallet_key": "P1"}],
+        })
+        review = self.client.post("/api/count-lists/{}/review".format(count_list["id"]), headers=self.auth(self.admin))
+        self.assertEqual(review.status_code, 200, review.text)
+        blocked = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Night crew", "member_one": "Alex", "member_two": "Kim", "idempotency_key": "night-002",
+            "location_barcode": "R-9", "lines": [{"part_number": "T-100", "quantity": 3, "kind": "pallet", "pallet_key": "P2"}],
+        })
+        self.assertEqual(blocked.status_code, 400)
+        recounted = self.client.post("/api/count-lists/{}/recount".format(count_list["id"]), headers=self.auth(self.admin), json={"part_numbers": ["T-100"], "reason": "Variance is too large"})
+        self.assertEqual(recounted.json()["status"], "open")
+        self.assertFalse(recounted.json()["items"][0]["counted"])
+        resent = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Night crew", "member_one": "Alex", "member_two": "Kim", "idempotency_key": "night-003",
+            "location_barcode": "R-9", "lines": [{"part_number": "T-100", "quantity": 10, "kind": "pallet", "pallet_key": "P1"}],
+        })
+        self.assertEqual(resent.status_code, 200, resent.text)
+        progress = self.client.get("/api/count-lists/{}/progress".format(count_list["id"]), headers=self.auth(self.admin)).json()
+        self.assertEqual(progress["items"][0]["actual_qty"], 10)
+        self.assertEqual(progress["items"][0]["variance"], 0)
+        audit = self.client.get("/api/audit?limit=50", headers=self.auth(self.admin)).json()
+        actions = {item["action"] for item in audit["items"]}
+        self.assertTrue({"location.register", "product.create", "count_list.create", "count.submit", "count_list.recount"} <= actions)
+        created = next(item for item in audit["items"] if item["action"] == "product.create")
+        self.assertEqual(created["after"]["part_number"], "T-100")
+        self.assertIsNone(created["before"])
+
+    def test_last_administrator_cannot_be_removed(self):
+        other = self.client.post("/api/users", headers=self.auth(self.admin), json={"username": "second.admin", "password": "warehouse1", "role": "admin", "display_name": "Second"})
+        self.assertEqual(other.status_code, 200, other.text)
+        me = self.client.get("/api/auth/me", headers=self.auth(self.admin)).json()
+        demote = self.client.patch("/api/users/{}".format(me["id"]), headers=self.auth(self.admin), json={"role": "employee"})
+        self.assertEqual(demote.status_code, 400)
+        removed = self.client.patch("/api/users/{}".format(other.json()["id"]), headers=self.auth(self.admin), json={"active": False})
+        self.assertEqual(removed.status_code, 200, removed.text)
+        last = self.client.patch("/api/users/{}".format(me["id"]), headers=self.auth(self.admin), json={"active": False})
+        self.assertEqual(last.status_code, 400)
+
+    def test_parallel_submissions_on_postgres(self):
+        if self.mode != "postgres":
+            self.skipTest("Simultaneous device access is verified against PostgreSQL.")
+        self.add_product("T-100", qty=10)
+        count_list = self.open_list(["T-100"], hide=True, name="Parallel")
+        self.client.post("/api/locations/scan", headers=self.auth(self.admin), json={"barcode": "P-RACK", "area": "WH1_BS"})
+        self.client.post("/api/locations/scan", headers=self.auth(self.admin), json={"barcode": "P-SHELF", "area": "WH1_OS"})
+
+        def submit(key, barcode, kind, pallet_key):
+            client = TestClient(self.app)
+            try:
+                response = client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(self.admin), json={
+                    "team_name": "Device team", "member_one": "Dee", "member_two": "Vic", "idempotency_key": key,
+                    "location_barcode": barcode, "lines": [{"part_number": "T-100", "quantity": 4, "kind": kind, "pallet_key": pallet_key}],
+                })
+                return response.status_code
+            finally:
+                client.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(pool.map(lambda item: submit(*item), [
+                ("parallel-same-a", "P-RACK", "pallet", "1"),
+                ("parallel-same-b", "P-RACK", "pallet", "1"),
+            ]))
+        self.assertEqual(sorted(statuses), [200, 409])
+        progress = self.client.get("/api/count-lists/{}/progress".format(count_list["id"]), headers=self.auth(self.admin)).json()
+        self.assertEqual(progress["items"][0]["actual_qty"], 4)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            both = list(pool.map(lambda item: submit(*item), [
+                ("parallel-diff-a", "P-RACK", "pallet", "2"),
+                ("parallel-diff-b", "P-SHELF", "loose", ""),
+            ]))
+        self.assertEqual(sorted(both), [200, 200])
+        progress = self.client.get("/api/count-lists/{}/progress".format(count_list["id"]), headers=self.auth(self.admin)).json()
+        self.assertEqual(progress["items"][0]["actual_qty"], 12)
+
+
+def load_tests(loader, standard_tests, pattern):
+    suite = unittest.TestSuite()
+    modes = ["sqlite"]
+    if os.environ.get("INVENTORY_TEST_DATABASE_URL"):
+        modes.append("postgres")
+    for mode in modes:
+        for name in loader.getTestCaseNames(InventoryApiTests):
+            suite.addTest(InventoryApiTests(name, mode=mode))
+    return suite
+
+
+if __name__ == "__main__":
+    unittest.main()

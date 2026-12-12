@@ -1,0 +1,385 @@
+import sys
+import traceback
+from typing import Literal, Optional
+
+from fastapi import Depends, FastAPI, Header, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response as StarletteResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import event, text
+from sqlalchemy.orm import sessionmaker
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi.exceptions import RequestValidationError
+
+from inventory import service
+from inventory.errors import ApiError
+from inventory.models import Base, User
+from inventory.security import make_token, read_user_id
+from inventory.settings import Settings
+
+
+class LoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str
+    password: str
+
+
+class UserIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str
+    password: str = Field(min_length=8, max_length=200)
+    role: Literal["admin", "employee"]
+    display_name: str = ""
+
+
+class UserPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: Optional[str] = None
+    password: Optional[str] = None
+    role: Optional[Literal["admin", "employee"]] = None
+    active: Optional[bool] = None
+
+
+class ProductIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    part_number: str
+    description: str = ""
+    product_family: str = ""
+    product_type: str = ""
+    expected_qty: int = 0
+
+
+class ProductPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    part_number: str
+    description: Optional[str] = None
+    product_family: Optional[str] = None
+    product_type: Optional[str] = None
+    expected_qty: Optional[int] = None
+
+
+class ScanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    barcode: str
+    area: Optional[str] = None
+
+
+class PalletIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    part_number: str
+    quantity: int
+    slot_label: str = ""
+
+
+class LooseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    part_number: str
+    quantity: int
+
+
+class CountListIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    hide_expected: bool = False
+    part_numbers: list[str] = Field(default_factory=list)
+    product_family: str = ""
+    product_type: str = ""
+
+
+class CountLineIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    part_number: str
+    quantity: int
+    kind: Literal["pallet", "loose", "unfound"]
+    pallet_key: str = ""
+
+
+class SubmitIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    team_name: str
+    member_one: str
+    member_two: str
+    idempotency_key: str
+    location_barcode: Optional[str] = None
+    lines: list[CountLineIn] = Field(min_length=1, max_length=200)
+
+
+class RecountIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    part_numbers: list[str] = Field(min_length=1)
+    reason: str
+
+
+def _enable_sqlite_fk(engine):
+    if engine.dialect.name != "sqlite":
+        return
+
+    @event.listens_for(engine, "connect")
+    def _fk(dbapi_connection, _record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+
+def create_app(settings, engine=None):
+    if engine is None:
+        from sqlalchemy import create_engine
+        if not settings.database_url.startswith("postgresql+psycopg://"):
+            raise RuntimeError("DATABASE_URL must be a PostgreSQL connection string for the shared inventory database.")
+        engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
+    _enable_sqlite_fk(engine)
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+
+    def open_session():
+        db = session_factory()
+        db.info["iterations"] = settings.iterations
+        return db
+
+    service.seed_admin(open_session, settings)
+    app = FastAPI(title="Schwalbe Inventory", version="1.0.0")
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.session_factory = open_session
+
+    @app.exception_handler(ApiError)
+    async def api_error(_request, exc):
+        return JSONResponse(status_code=exc.status, content={"detail": exc.detail})
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_request, exc):
+        parts = []
+        for error in exc.errors():
+            location = " ".join(str(item) for item in error.get("loc", []) if item != "body")
+            message = error.get("msg", "Check this value.")
+            parts.append("{}: {}".format(location, message) if location else message)
+        return JSONResponse(status_code=422, content={"detail": "; ".join(parts) or "Check the form and try again."})
+
+    @app.exception_handler(Exception)
+    async def unexpected(_request, exc):
+        if isinstance(exc, StarletteHTTPException):
+            detail = exc.detail if isinstance(exc.detail, str) else "Request failed."
+            return JSONResponse(status_code=exc.status_code, content={"detail": detail})
+        traceback.print_exc(file=sys.stderr)
+        return JSONResponse(status_code=500, content={"detail": "The inventory service hit an unexpected error."})
+
+    def get_db(request: Request):
+        db = request.app.state.session_factory()
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def current_user(request: Request, db=Depends(get_db), authorization: Optional[str] = Header(default=None)):
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise ApiError(401, "Sign in again.")
+        user_id = read_user_id(authorization.split(" ", 1)[1].strip(), request.app.state.settings.secret)
+        user = db.get(User, user_id)
+        if user is None or not user.active:
+            raise ApiError(401, "Sign in again.")
+        return user
+
+    def admin_user(user: User = Depends(current_user)):
+        if user.role != "admin":
+            raise ApiError(403, "Administrator permission is required.")
+        return user
+
+    @app.middleware("http")
+    async def no_store(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/api"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["Content-Disposition"],
+    )
+
+    @app.get("/api/health")
+    def health(request: Request):
+        with request.app.state.engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        return {"ok": True, "database": request.app.state.engine.dialect.name, "areas": service.areas()}
+
+    @app.post("/api/auth/login")
+    def login(body: LoginIn, request: Request, db=Depends(get_db)):
+        user = service.authenticate(db, body.username, body.password, request.app.state.settings)
+        token = make_token(user.id, request.app.state.settings.secret)
+        return {"token": token, "user": service.user_payload(user)}
+
+    @app.get("/api/auth/me")
+    def me(user: User = Depends(current_user)):
+        return service.user_payload(user)
+
+    @app.get("/api/users")
+    def users(_admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.list_users(db)
+
+    @app.post("/api/users")
+    def post_user(body: UserIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.create_user(db, admin, body.username, body.password, body.role, body.display_name)
+
+    @app.patch("/api/users/{user_id}")
+    def patch_user(user_id: str, body: UserPatch, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.update_user(db, admin, user_id, body.model_dump(exclude_unset=True))
+
+    @app.post("/api/locations/scan")
+    def scan(body: ScanIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.scan_location(db, user, body.barcode, body.area)
+
+    @app.get("/api/locations")
+    def locations(area: Optional[str] = None, _user: User = Depends(current_user), db=Depends(get_db)):
+        return service.list_locations(db, area)
+
+    @app.get("/api/locations/{location_id}")
+    def location(location_id: str, _user: User = Depends(current_user), db=Depends(get_db)):
+        return service.get_location(db, location_id)
+
+    @app.post("/api/locations/{location_id}/pallets")
+    def post_pallet(location_id: str, body: PalletIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.add_pallet(db, user, location_id, body.part_number, body.quantity, body.slot_label)
+
+    @app.patch("/api/pallets/{pallet_id}")
+    def patch_pallet(pallet_id: str, body: PalletIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.update_pallet(db, user, pallet_id, body.quantity, body.slot_label)
+
+    @app.delete("/api/pallets/{pallet_id}")
+    def remove_pallet(pallet_id: str, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.delete_pallet(db, user, pallet_id)
+
+    @app.put("/api/locations/{location_id}/loose")
+    def put_loose(location_id: str, body: LooseIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.upsert_loose(db, user, location_id, body.part_number, body.quantity)
+
+    @app.delete("/api/locations/{location_id}/loose")
+    def remove_loose(location_id: str, part_number: str, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.delete_loose(db, user, location_id, part_number)
+
+    @app.get("/api/products")
+    def products(
+        q: str = "",
+        family: str = "",
+        product_type: str = "",
+        limit: int = Query(default=50, ge=1, le=200),
+        offset: int = Query(default=0, ge=0),
+        user: User = Depends(current_user),
+        db=Depends(get_db),
+    ):
+        return service.search_products(db, user, q, family, product_type, limit, offset)
+
+    @app.get("/api/products/facets")
+    def facets(family: str = "", _user: User = Depends(current_user), db=Depends(get_db)):
+        return service.product_facets(db, family)
+
+    @app.post("/api/products")
+    def post_product(body: ProductIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        payload, _created = service.save_product(db, admin, body.part_number, body.description, body.product_family, body.product_type, body.expected_qty, True)
+        return payload
+
+    @app.patch("/api/products")
+    def patch_product(body: ProductPatch, admin: User = Depends(admin_user), db=Depends(get_db)):
+        current = service.find_product(db, body.part_number)
+        if current is None:
+            raise ApiError(404, "Product was not found. Import the AP+ report or add the product first.")
+        payload, _created = service.save_product(
+            db, admin, current.part_number,
+            current.description if body.description is None else body.description,
+            current.product_family if body.product_family is None else body.product_family,
+            current.product_type if body.product_type is None else body.product_type,
+            current.expected_qty if body.expected_qty is None else body.expected_qty,
+            False,
+        )
+        return payload
+
+    @app.post("/api/products/import")
+    async def import_file(file: UploadFile, admin: User = Depends(admin_user), db=Depends(get_db)):
+        if file.filename and not file.filename.lower().endswith(".xlsx"):
+            raise ApiError(400, "Upload an Excel .xlsx file exported from AP+.")
+        content = await file.read(10 * 1024 * 1024 + 1)
+        return service.import_products(db, admin, content)
+
+    @app.post("/api/count-lists")
+    def post_count_list(body: CountListIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.create_count_list(db, admin, body.name, body.hide_expected, body.part_numbers, body.product_family, body.product_type)
+
+    @app.get("/api/count-lists")
+    def count_lists(scope: str = "", user: User = Depends(current_user), db=Depends(get_db)):
+        if user.role != "admin" and scope in {"", "all"}:
+            scope = "available"
+        if user.role == "admin" and scope == "":
+            scope = "all"
+        return service.list_count_lists(db, user, scope)
+
+    @app.get("/api/count-lists/{list_id}")
+    def count_list(list_id: str, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.get_count_list(db, user, list_id)
+
+    @app.post("/api/count-lists/{list_id}/open")
+    def open_list(list_id: str, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.open_count_list(db, admin, list_id)
+
+    @app.post("/api/count-lists/{list_id}/review")
+    def review_list(list_id: str, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.review_count_list(db, admin, list_id)
+
+    @app.post("/api/count-lists/{list_id}/recount")
+    def recount_list(list_id: str, body: RecountIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.recount_count_list(db, admin, list_id, body.part_numbers, body.reason)
+
+    @app.post("/api/count-lists/{list_id}/approve")
+    def approve_list(list_id: str, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.approve_count_list(db, admin, list_id)
+
+    @app.post("/api/count-lists/{list_id}/entries")
+    def entries(list_id: str, body: SubmitIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.submit_entries(
+            db, user, list_id, body.team_name, body.member_one, body.member_two,
+            body.idempotency_key, body.location_barcode, [line.model_dump() for line in body.lines],
+        )
+
+    @app.get("/api/count-lists/{list_id}/progress")
+    def progress(list_id: str, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.get_count_list(db, user, list_id)
+
+    @app.get("/api/count-lists/{list_id}/export")
+    def export_list(list_id: str, admin: User = Depends(admin_user), db=Depends(get_db)):
+        content, filename = service.export_count(db, admin, list_id)
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="{}"'.format(filename)},
+        )
+
+    @app.get("/api/audit")
+    def audit(limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), _admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.list_audit(db, limit, offset)
+
+    static_dir = __import__("pathlib").Path(__file__).resolve().parent / "static"
+    if static_dir.exists():
+        app.mount("/", InventoryWebsite(directory=static_dir, html=True), name="website")
+    return app
+
+
+class InventoryWebsite(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if isinstance(response, StarletteResponse):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+def main():
+    import uvicorn
+    settings = Settings.from_env()
+    app = create_app(settings)
+    uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")

@@ -106,3 +106,17 @@ Select a printer in Pallet Label Printer and click Print alignment test to submi
 Freight Pictures receives original-quality phone pictures over the local network while the toolkit is open. Select a parent folder, create shipments using company and shipped date, and scan the shipment QR or master link from iPhone or Android. Confirm one photo per pallet before Upload All. Shipments close after every file is verified on the desktop; Reupload reopens them to add pictures. Desktop and phone shipment selectors use dropdowns.
 
 The Electron host owns the LAN HTTP listener, filesystem writes, checksums, and QR links for this tool. The existing Python-backed counter and printer tools retain their current architecture. See [FREIGHT_PICTURES.md](FREIGHT_PICTURES.md) for network setup and upload behavior.
+
+## Inventory Management
+
+Inventory for WH1 BS, WH1 OS, WH2 BS, and WH2 OS lives in one PostgreSQL database. The desktop tool and the website served by the inventory service both use it. See the in-app Library guide for scanning, AP+ imports, blind counts, recounts, and approval.
+
+```powershell
+pip install -r python/requirements.txt
+$env:DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@db-host:5432/schwalbe_inventory"
+$env:INVENTORY_SECRET = "a-long-random-string"
+$env:INVENTORY_ADMIN_PASSWORD = "change-this-password"
+python python/run_inventory.py
+```
+
+Open that address in a browser, or enter it in Inventory Management on the desktop. `INVENTORY_DEV=1` supplies a local secret and the password `schwalbe-dev` when those two values are omitted. Do not use development mode on the warehouse network.

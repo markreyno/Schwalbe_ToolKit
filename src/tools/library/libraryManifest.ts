@@ -7,6 +7,7 @@ export const libraryEntries: LibraryEntry[] = [
   { id: 'palletvision-collector', title: 'PalletVision Data Collector', category: 'Data collection', keywords: ['video', 'training', '48732', 'ffmpeg'] },
   { id: 'pallet-label-printer', title: 'Pallet Label Printer', category: 'Shipping & warehouse', keywords: ['labels', 'printer', 'zebra'] },
   { id: 'picker-water', title: 'Picker Water Scheduler', category: 'Shipping & warehouse', keywords: ['water', 'forklift', 'schedule'] },
+  { id: 'inventory', title: 'Inventory Management', category: 'Shipping & warehouse', keywords: ['warehouse', 'barcode', 'count', 'postgres', 'ap+', 'pallet', 'WH1', 'WH2'] },
   { id: 'uline-raffle', title: 'Uline Raffle', category: 'Everyday essentials', keywords: ['raffle', 'names', 'winner'] },
   { id: 'counter', title: 'Counter', category: 'Everyday essentials', keywords: ['tally', 'count'] }
 ];
