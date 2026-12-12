@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -8,6 +8,9 @@ import path from 'node:path';
 import { installOfficialCloudflared } from './cloudflaredBinary';
 import { enablementError, normalizeAdminEmails, normalizeAud, normalizeDatabaseUrl, normalizeEmployeeDomain, normalizeTeamDomain, normalizeTunnelToken, publicOrigin, remoteAccessState, type RemoteAccessState, type RemoteSettings } from './remoteAccessConfig';
 import { FASTAPI_PORT, RemoteAccessController, type SpawnedProcess } from './remoteAccessManager';
+import { LOCAL_DATABASE_URL, describeDatabase } from './adminControl';
+import { hostAdminToken, setHostControl, type HostLaunchExtras } from './hostControl';
+import { readHostSecrets, writeHostSecrets, type HostSecrets } from './secretStore';
 
 const emptySettings: RemoteSettings = {
   publicOrigin: '',
@@ -20,7 +23,7 @@ const emptySettings: RemoteSettings = {
   cloudflaredPath: ''
 };
 
-type Secrets = { token: string; databaseUrl: string };
+type Secrets = HostSecrets;
 
 export async function registerRemoteAccess(window: () => BrowserWindow | null) {
   const directory = path.join(app.getPath('userData'), 'remote-access');
@@ -75,8 +78,8 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
   }
 
   async function saveSecrets() {
-    await writeFile(secretsPath, JSON.stringify({ token: secrets.token, databaseUrl: secrets.databaseUrl }), { mode: 0o600 });
-    await chmod(secretsPath, 0o600).catch(() => undefined);
+    const codec = secretCodec();
+    await writeHostSecrets(secretsPath, secrets, codec.encrypt);
   }
 
   function cloudflaredCommand() {
@@ -106,7 +109,7 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
     const aud = normalizeAud(settings.accessAud);
     const domain = normalizeEmployeeDomain(settings.employeeDomain);
     const admins = normalizeAdminEmails(settings.adminEmails);
-    const databaseUrl = normalizeDatabaseUrl(secrets.databaseUrl);
+    const databaseUrl = secrets.databaseUrl.trim() ? normalizeDatabaseUrl(secrets.databaseUrl) : LOCAL_DATABASE_URL;
     if (!origin || !team || !aud || !domain || !admins?.length || !databaseUrl || !secrets.token) throw new Error('Remote access settings are incomplete.');
     const cwd = webRoot();
     if (!existsSync(path.join(cwd, 'api', 'main.py'))) throw new Error('The website server files were not found next to the desktop app.');
@@ -122,7 +125,12 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
       teamDomain: team,
       accessAud: aud,
       employeeDomain: domain,
-      adminEmails: admins.join(',')
+      adminEmails: admins.join(','),
+      hostAdminToken,
+      backupDir: path.join(directory, 'backups'),
+      configDir: directory,
+      serviceLog: logPath,
+      databaseMode: describeDatabase(databaseUrl).mode
     });
   }
 
@@ -149,6 +157,41 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
       }
     } else if (action !== 'status') throw new Error('Unsupported action.');
     return snapshot();
+  });
+
+  setHostControl({
+    directory,
+    logPath,
+    snapshot,
+    controller,
+    databaseUrl: () => secrets.databaseUrl,
+    hostVerifier: () => secrets.hostVerifier,
+    python: () => pythonCommand(webRoot()),
+    webRoot,
+    composeFile: () => path.join(webRoot(), 'docker-compose.yml'),
+    applyEnabled,
+    setDatabaseUrl: async url => { await setDatabase(url); },
+    setHostVerifier: async verifier => {
+      secrets = { ...secrets, hostVerifier: verifier };
+      await saveSecrets();
+    },
+    buildLaunch: (databaseUrl, extras: HostLaunchExtras) => ({
+      python: pythonCommand(webRoot()),
+      cwd: webRoot(),
+      cloudflared: cloudflaredCommand(),
+      token: secrets.token,
+      localToken: randomBytes(32).toString('hex'),
+      databaseUrl,
+      teamDomain: settings.teamDomain,
+      accessAud: settings.accessAud,
+      employeeDomain: settings.employeeDomain,
+      adminEmails: settings.adminEmails,
+      hostAdminToken: extras.hostAdminToken,
+      backupDir: extras.backupDir,
+      configDir: extras.configDir,
+      serviceLog: extras.serviceLog,
+      databaseMode: extras.databaseMode
+    })
   });
 
   app.on('before-quit', () => controller.stop());
@@ -286,11 +329,14 @@ async function readSettings(file: string): Promise<RemoteSettings> {
   }
 }
 
+function secretCodec(): { encrypt: ((plain: string) => Buffer) | null; decrypt: ((bytes: Buffer) => string) | null } {
+  if (!safeStorage.isEncryptionAvailable()) return { encrypt: null, decrypt: null };
+  return {
+    encrypt: plain => safeStorage.encryptString(plain),
+    decrypt: bytes => safeStorage.decryptString(bytes)
+  };
+}
+
 async function readSecrets(file: string): Promise<Secrets> {
-  try {
-    const parsed = JSON.parse(await readFile(file, 'utf8')) as Partial<Secrets>;
-    return { token: typeof parsed.token === 'string' ? parsed.token : '', databaseUrl: typeof parsed.databaseUrl === 'string' ? parsed.databaseUrl : '' };
-  } catch {
-    return { token: '', databaseUrl: '' };
-  }
+  return readHostSecrets(file, secretCodec().decrypt);
 }

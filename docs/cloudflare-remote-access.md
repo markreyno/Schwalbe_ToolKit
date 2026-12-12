@@ -37,6 +37,7 @@ The host needs outbound access to Cloudflare on port 7844. It does not need an i
 - API documentation routes are not served while remote access is on.
 - If `cloudflared` drops, the app restarts it with a delay that grows from 2 seconds to 30 seconds. Turning remote access off, or quitting the desktop app, stops the tunnel and then the website. On Windows it closes the process tree.
 - Connection logs are stored beside the settings and are redacted before they are written. The settings page shows the public URL, connection status, and recent redacted log lines. It never shows the token or database URL.
+- Administrators can start and stop the tunnel from **Administration** as well. That control uses the same saved token and the same confirmation that remote access is tested. See [administration.md](administration.md).
 
 ## After a test
 

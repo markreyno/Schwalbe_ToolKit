@@ -24,6 +24,11 @@ export type RemoteAccessLaunch = {
   accessAud: string;
   employeeDomain: string;
   adminEmails: string;
+  hostAdminToken?: string;
+  backupDir?: string;
+  configDir?: string;
+  serviceLog?: string;
+  databaseMode?: string;
 };
 
 type SpawnOptions = { cwd?: string; env: NodeJS.ProcessEnv };
@@ -58,7 +63,12 @@ export function apiEnvironment(base: NodeJS.ProcessEnv, launch: RemoteAccessLaun
     TOOLKIT_ACCESS_AUD: launch.accessAud,
     TOOLKIT_ACCESS_ADMINS: launch.adminEmails,
     TOOLKIT_ACCESS_EMPLOYEE_DOMAIN: launch.employeeDomain,
-    DATABASE_URL: launch.databaseUrl
+    DATABASE_URL: launch.databaseUrl,
+    ...(launch.hostAdminToken ? { TOOLKIT_HOST_ADMIN_TOKEN: launch.hostAdminToken } : {}),
+    ...(launch.backupDir ? { TOOLKIT_BACKUP_DIR: launch.backupDir, TOOLKIT_BACKUP_SCHEDULER: '1' } : {}),
+    ...(launch.configDir ? { TOOLKIT_CONFIG_DIR: launch.configDir } : {}),
+    ...(launch.serviceLog ? { TOOLKIT_SERVICE_LOG: launch.serviceLog } : {}),
+    ...(launch.databaseMode ? { TOOLKIT_DATABASE_MODE: launch.databaseMode } : {})
   });
   delete env.TUNNEL_TOKEN;
   return env;
@@ -73,6 +83,12 @@ export function tunnelEnvironment(base: NodeJS.ProcessEnv, token: string): NodeJ
   delete env.TOOLKIT_ACCESS_TEAM;
   delete env.TOOLKIT_ACCESS_EMPLOYEE_DOMAIN;
   delete env.TOOLKIT_REMOTE_AUTH;
+  delete env.TOOLKIT_HOST_ADMIN_TOKEN;
+  delete env.TOOLKIT_BACKUP_DIR;
+  delete env.TOOLKIT_BACKUP_SCHEDULER;
+  delete env.TOOLKIT_CONFIG_DIR;
+  delete env.TOOLKIT_SERVICE_LOG;
+  delete env.TOOLKIT_DATABASE_MODE;
   return env;
 }
 
@@ -82,6 +98,7 @@ export class RemoteAccessController {
   fastApiReady = false;
   logTail: string[] = [];
   private desired = false;
+  private serving = false;
   private generation = 0;
   private attempt = 0;
   private launch: RemoteAccessLaunch | null = null;
@@ -110,6 +127,7 @@ export class RemoteAccessController {
   }
 
   async start(launch: RemoteAccessLaunch) {
+    this.serving = false;
     this.desired = true;
     this.launch = launch;
     this.attempt = 0;
@@ -119,6 +137,7 @@ export class RemoteAccessController {
 
   stop() {
     this.desired = false;
+    this.serving = false;
     this.generation += 1;
     this.fastApiReady = false;
     this.phase = 'off';
@@ -237,6 +256,88 @@ export class RemoteAccessController {
       this.attempt = 0;
     }
     this.changed();
+  }
+
+  async startApi(launch: RemoteAccessLaunch) {
+    if (this.desired) return;
+    this.serving = true;
+    this.launch = launch;
+    this.error = '';
+    const generation = ++this.generation;
+    this.phase = 'starting';
+    this.changed();
+    this.stopApiOnly();
+    const api = this.deps.spawn(launch.python, buildFastApiArgs(), { cwd: launch.cwd, env: apiEnvironment(this.baseEnv, launch) });
+    this.api = api;
+    const note = (chunk: unknown) => this.note(String(chunk));
+    api.stdout.on('data', note);
+    api.stderr.on('data', note);
+    this.watch(api, () => this.api === api, () => { this.api = null; }, () => {
+      this.fastApiReady = false;
+      if (this.serving && generation === this.generation) {
+        this.serving = false;
+        this.phase = 'error';
+        this.error = 'The website server stopped.';
+        this.changed();
+      }
+    });
+    const ready = await this.waitServing(generation);
+    if (!this.serving || generation !== this.generation) return;
+    if (!ready) {
+      this.fail('The website server did not become ready.');
+      this.serving = false;
+      this.generation += 1;
+      this.stopApiOnly();
+      return;
+    }
+    this.fastApiReady = true;
+    this.phase = 'off';
+    this.error = '';
+    this.changed();
+  }
+
+  stopApi() {
+    this.serving = false;
+    this.generation += 1;
+    this.fastApiReady = false;
+    if (this.desired) {
+      this.stop();
+      return;
+    }
+    this.phase = 'off';
+    this.stopApiOnly();
+    this.changed();
+  }
+
+  stopTunnelOnly() {
+    this.desired = false;
+    this.generation += 1;
+    this.phase = 'off';
+    this.error = '';
+    if (this.tunnel) {
+      const tunnel = this.tunnel;
+      this.tunnel = null;
+      tunnel.kill('SIGTERM');
+    }
+    this.changed();
+  }
+
+  private async waitServing(generation: number) {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (!this.serving || generation !== this.generation) return false;
+      try {
+        if (await this.deps.health(this.launch?.localToken ?? '')) return true;
+      } catch { /* The server is still starting. */ }
+      await this.deps.sleep(500);
+    }
+    return false;
+  }
+
+  private stopApiOnly() {
+    if (!this.api) return;
+    const api = this.api;
+    this.api = null;
+    api.kill('SIGTERM');
   }
 
   private changed() {

@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import path from 'node:path';
 import { registerFreight } from './freight';
 import { registerRemoteAccess } from './remoteAccess';
+import { registerAdmin } from './adminHost';
 import { registerPalletVision } from './palletvision';
 import { registerConnectPwa } from './connectPwa';
 import { getPickerWaterBridge, registerPickerWater } from './pickerWater';
@@ -77,6 +78,7 @@ app.whenReady().then(async () => {
   app.on('before-quit', () => { void caTrust.close(); });
   void tlsManager.runStartupCertificateCheck();
   await registerRemoteAccess(() => mainWindow);
+  registerAdmin(() => mainWindow);
   createWindow();
   app.on('activate', () => { if (!mainWindow) createWindow(); });
 });

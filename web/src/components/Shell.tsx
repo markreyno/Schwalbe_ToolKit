@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, Command, Grid2X2 } from 'lucide-react';
+import { ArrowUpRight, Command, Grid2X2, Shield } from 'lucide-react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import supersign from '../assets/schwalbe-supersign.png';
 import { api } from '../api';
@@ -12,8 +12,9 @@ export function Shell() {
   const tools = useQuery({ queryKey: ['tools'], queryFn: () => api<Tool[]>('/api/tools') });
   const health = useQuery({ queryKey: ['health'], queryFn: () => api<Health>('/api/health') });
   const identity = useQuery({ queryKey: ['access'], queryFn: () => api<AccessIdentity>('/api/access/me'), retry: false });
+  const administrator = useQuery({ queryKey: ['admin-me'], queryFn: () => api<{ role: string; permissions: string[] }>('/api/admin/me'), retry: false });
   const toolId = pathname.startsWith('/tools/') ? decodeURIComponent(pathname.slice('/tools/'.length)) : '';
-  const toolTitle = isHome ? 'Tool hub' : tools.data?.find(tool => tool.id === toolId)?.name ?? (pathname === '/' ? 'Tool hub' : 'Tool');
+  const toolTitle = pathname === '/admin' ? 'Administration' : isHome ? 'Tool hub' : tools.data?.find(tool => tool.id === toolId)?.name ?? (pathname === '/' ? 'Tool hub' : 'Tool');
   const databaseLabel = health.data?.engine === 'postgresql' ? 'PostgreSQL' : health.isError ? 'Database offline' : 'Connecting';
 
   return (
@@ -27,6 +28,11 @@ export function Shell() {
         <Link to="/" className={`nav-item ${isHome ? 'selected' : ''}`}>
           <Grid2X2 size={19} /> Tool hub <span>01</span>
         </Link>
+        {administrator.isSuccess && administrator.data.permissions.length > 0 && (
+          <Link to="/admin" className={`nav-item ${pathname === '/admin' ? 'selected' : ''}`}>
+            <Shield size={19} /> Administration
+          </Link>
+        )}
         <div className="sidebar-bottom">
           <div className="mini-brand">
             <Command size={19} />

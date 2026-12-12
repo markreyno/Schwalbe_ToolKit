@@ -10,6 +10,8 @@ import jwt
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from api.admin_auth import DirectoryDenied, access_session_revoked, directory_role, token_hash, touch_access_session
+
 TEAM_DOMAIN = re.compile(
     r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.cloudflareaccess\.com$"
 )
@@ -50,6 +52,26 @@ def access_settings() -> dict[str, str]:
         "admins": os.environ.get("TOOLKIT_ACCESS_ADMINS", ""),
         "domain": os.environ.get("TOOLKIT_ACCESS_EMPLOYEE_DOMAIN", "").strip().lower().lstrip("@"),
     }
+
+
+def host_admin_token_ok(request: Request) -> bool:
+    expected = os.environ.get("TOOLKIT_HOST_ADMIN_TOKEN", "")
+    provided = request.headers.get("x-toolkit-host-admin", "")
+    if len(expected) < 32 or len(provided) != len(expected):
+        return False
+    return hmac.compare_digest(expected.encode(), provided.encode())
+
+
+def apply_directory(identity: Identity, token: str, request: Request) -> Identity:
+    try:
+        role, employee_id = directory_role(identity.email, identity.role)
+    except DirectoryDenied as denied:
+        raise AccessDenied(403, denied.message) from denied
+    digest = token_hash(token)
+    if access_session_revoked(digest):
+        raise AccessDenied(401, "This sign-in has been revoked.")
+    touch_access_session(identity.email, digest, employee_id, request)
+    return Identity(email=identity.email, role=role)
 
 
 def local_token_ok(request: Request) -> bool:
@@ -157,10 +179,14 @@ def access_decision(request: Request) -> JSONResponse | None:
         return JSONResponse({"error": "Not found."}, status_code=404)
     if path == "/api/health" and local_token_ok(request):
         return None
+    if path.startswith("/api/admin") and host_admin_token_ok(request):
+        request.state.host_admin = True
+        return None
     try:
-        request.state.identity = verify_token(token_from_request(request))
+        token = token_from_request(request)
+        request.state.identity = apply_directory(verify_token(token), token, request)
     except AccessDenied as denied:
         return JSONResponse({"error": denied.message}, status_code=denied.status)
-    if path.startswith("/api/admin") and request.state.identity.role != "admin":
+    if path == "/api/admin/status" and request.state.identity.role != "admin":
         return JSONResponse({"error": "This action requires an administrator."}, status_code=403)
     return None
