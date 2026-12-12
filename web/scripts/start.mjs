@@ -8,7 +8,7 @@ if (!process.env.DATABASE_URL?.trim()) {
   process.exit(1);
 }
 const port = process.env.PORT || '8787';
-const host = process.env.HOST || '0.0.0.0';
+const host = process.env.HOST || '127.0.0.1';
 const server = spawn(pythonPath(root), ['-m', 'uvicorn', 'api.main:app', '--host', host, '--port', port], {
   cwd: root,
   stdio: 'inherit',

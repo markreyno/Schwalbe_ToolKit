@@ -29,6 +29,12 @@ export type Announcement = {
   detail: string;
 };
 
+export type AccessIdentity = {
+  authenticated: boolean;
+  email?: string;
+  role?: 'employee' | 'admin';
+};
+
 export type Health = {
   ok: boolean;
   engine: 'postgresql';

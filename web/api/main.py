@@ -1,5 +1,6 @@
 import os
 import re
+import threading
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
@@ -8,6 +9,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.errors import UniqueViolation
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from api.access import access_decision, remote_auth_enabled
+from api.admin import router as admin_router
+from api.admin import start_backup_scheduler
 from api.db import close_pool, connection, open_pool
 
 TOOL_ID = re.compile(r"^[a-z0-9-]{1,64}$")
@@ -15,6 +19,8 @@ ANNOUNCEMENT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 DIST = os.path.join(os.path.dirname(__file__), "..", "dist")
 DIST = os.path.abspath(DIST)
 MAX_BODY = 1024
+ADMIN_BODY = 16384
+_backup_stop = threading.Event()
 CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 DEMO = {
     "kind": "demo",
@@ -30,7 +36,9 @@ production = os.environ.get("TOOLKIT_WEB_ENV") == "production"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     open_pool()
+    start_backup_scheduler(_backup_stop)
     yield
+    _backup_stop.set()
     close_pool()
 
 
@@ -59,8 +67,14 @@ async def unexpected_error(_request: Request, _exc: Exception) -> JSONResponse:
 async def security_headers(request: Request, call_next):
     if request.method == "POST" and request.url.path.startswith("/api/"):
         length = request.headers.get("content-length")
-        if length is not None and length.isdigit() and int(length) > MAX_BODY:
+        limit = ADMIN_BODY if request.url.path.startswith("/api/admin") else MAX_BODY
+        if length is not None and length.isdigit() and int(length) > limit:
             return JSONResponse({"error": "Request body is too large."}, status_code=413)
+    denied = access_decision(request)
+    if denied is not None:
+        denied.headers["x-content-type-options"] = "nosniff"
+        denied.headers["cache-control"] = "no-store"
+        return denied
     response = await call_next(request)
     response.headers["x-content-type-options"] = "nosniff"
     response.headers["referrer-policy"] = "same-origin"
@@ -267,6 +281,26 @@ def dismiss_announcement(announcement_id: str, request: Request) -> None:
         ).fetchone()
     if row is None:
         raise HTTPException(404, "Notification was not found.")
+
+
+@app.get("/api/access/me")
+def access_me(request: Request) -> dict:
+    identity = getattr(request.state, "identity", None)
+    if identity is None:
+        return {"authenticated": False}
+    return {"authenticated": True, "email": identity.email, "role": identity.role}
+
+
+@app.get("/api/admin/status")
+def admin_status(request: Request) -> dict:
+    if remote_auth_enabled():
+        identity = getattr(request.state, "identity", None)
+        if identity is None or identity.role != "admin":
+            raise HTTPException(403, "This action requires an administrator.")
+    return {"ok": True, "remoteAuth": remote_auth_enabled()}
+
+
+app.include_router(admin_router)
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])

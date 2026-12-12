@@ -31,9 +31,13 @@ npm run dev
 
 Install Docker, then run `npm run dev` from `web/`. That starts the PostgreSQL container when `DATABASE_URL` is unset and opens http://127.0.0.1:5174. The container listens on `127.0.0.1:5432`. Stop any other PostgreSQL server already using that port. The database name, user, and password are `schwalbe_toolkit`, `schwalbe`, and `schwalbe`. Those values belong to this local container. The API applies `web/migrations` when it starts.
 
-Set `DATABASE_URL` to use another PostgreSQL server instead of the container. `npm test` inside `web/` starts the container when `DATABASE_URL` is unset and checks the catalog, search, and notification routes. `npm run build` typechecks and builds the pages. `npm start` serves the built site and the FastAPI routes together, and it requires `DATABASE_URL`.
+Set `DATABASE_URL` to use another PostgreSQL server instead of the container. `npm test` inside `web/` starts the container when `DATABASE_URL` is unset and checks the catalog, search, notification, and administrator routes. `npm run build` typechecks and builds the pages. `npm start` serves the built site and the FastAPI routes together on `127.0.0.1`, and it requires `DATABASE_URL`.
 
 `npm run db:stop` inside `web/` stops the container. Saved rows stay in the Docker volume. `docker compose down -v` from `web/` removes that volume.
+
+Authorized employees can open that website through a Cloudflare Tunnel started by the desktop app. Remote access is off until Cloudflare Access is configured and tested. The steps are in [docs/cloudflare-remote-access.md](docs/cloudflare-remote-access.md). Employees use a normal browser; they do not install Cloudflare or Tailscale.
+
+Administrators manage the database, website server, backups, and employee access from **Administration** on the desktop app, and from `/admin` on the website after they sign in. Standard employees do not see that section. See [docs/administration.md](docs/administration.md).
 
 ## Build and verify
 

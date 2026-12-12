@@ -8,7 +8,8 @@ export const libraryEntries: LibraryEntry[] = [
   { id: 'pallet-label-printer', title: 'Pallet Label Printer', category: 'Shipping & warehouse', keywords: ['labels', 'printer', 'zebra'] },
   { id: 'picker-water', title: 'Picker Water Scheduler', category: 'Shipping & warehouse', keywords: ['water', 'forklift', 'schedule'] },
   { id: 'uline-raffle', title: 'Uline Raffle', category: 'Everyday essentials', keywords: ['raffle', 'names', 'winner'] },
-  { id: 'counter', title: 'Counter', category: 'Everyday essentials', keywords: ['tally', 'count'] }
+  { id: 'counter', title: 'Counter', category: 'Everyday essentials', keywords: ['tally', 'count'] },
+  { id: 'administration', title: 'Administration', category: 'Host computer', keywords: ['admin', 'postgres', 'backup', 'cloudflare', 'employees', 'audit'] }
 ];
 
 const rawDocs = import.meta.glob('../../../docs/library/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;

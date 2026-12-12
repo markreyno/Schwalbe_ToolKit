@@ -6,6 +6,13 @@ const api: ToolkitAPI = {
   connectPwa: (action, data) => ipcRenderer.invoke('toolkit:connect-pwa', action, data),
   pickerWater: (action, data) => ipcRenderer.invoke('toolkit:picker-water', action, data),
   updates: action => ipcRenderer.invoke('toolkit:updates', action),
+  remoteAccess: (action, data) => ipcRenderer.invoke('toolkit:remote-access', action, data),
+  admin: (action, data) => ipcRenderer.invoke('toolkit:admin', action, data),
+  onRemoteAccessState: callback => {
+    const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => callback(state);
+    ipcRenderer.on('toolkit:remote-access-state', listener);
+    return () => ipcRenderer.removeListener('toolkit:remote-access-state', listener);
+  },
   onUpdateState: callback => {
     const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => callback(state);
     ipcRenderer.on('toolkit:update-state', listener);
