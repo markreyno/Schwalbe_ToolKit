@@ -3,7 +3,7 @@ import { ArrowUpRight, Command, Grid2X2 } from 'lucide-react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import supersign from '../assets/schwalbe-supersign.png';
 import { api } from '../api';
-import type { Health, Tool, Workspace } from '../types';
+import type { AccessIdentity, Health, Tool, Workspace } from '../types';
 
 export function Shell() {
   const { pathname } = useLocation();
@@ -11,6 +11,7 @@ export function Shell() {
   const workspace = useQuery({ queryKey: ['workspace'], queryFn: () => api<Workspace>('/api/workspace') });
   const tools = useQuery({ queryKey: ['tools'], queryFn: () => api<Tool[]>('/api/tools') });
   const health = useQuery({ queryKey: ['health'], queryFn: () => api<Health>('/api/health') });
+  const identity = useQuery({ queryKey: ['access'], queryFn: () => api<AccessIdentity>('/api/access/me'), retry: false });
   const toolId = pathname.startsWith('/tools/') ? decodeURIComponent(pathname.slice('/tools/'.length)) : '';
   const toolTitle = isHome ? 'Tool hub' : tools.data?.find(tool => tool.id === toolId)?.name ?? (pathname === '/' ? 'Tool hub' : 'Tool');
   const databaseLabel = health.data?.engine === 'postgresql' ? 'PostgreSQL' : health.isError ? 'Database offline' : 'Connecting';
@@ -39,6 +40,7 @@ export function Shell() {
       <div className="main-shell">
         <div className="topbar">
           <div>Workspace <span>/</span> <strong>{toolTitle}</strong></div>
+          {identity.data?.authenticated && identity.data.email && <span className="local-badge"><span /> {identity.data.email}</span>}
           <span className="local-badge"><span /> {databaseLabel}</span>
         </div>
         <main><Outlet /></main>
