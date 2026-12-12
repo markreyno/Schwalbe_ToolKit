@@ -9,5 +9,5 @@ export const tools: Tool[] = [
   { id: 'counter', name: 'Counter', description: 'Keep a tally with a single tap. A fresh start, every time.', icon: Tally5, route: '/tools/counter', available: true, category: 'Everyday essentials' },
   { id: 'pallet-label-printer', name: 'Pallet Label Printer', description: 'Create clear, consistent labels for your next shipment.', icon: Printer, route: '/tools/pallet', available: true, category: 'Shipping & warehouse' },
   { id: 'picker-water', name: 'Picker Water Scheduler', description: 'Keep picker watering dates visible and on schedule.', icon: Forklift, route: '/tools/picker-water', available: true, category: 'Shipping & warehouse' },
-  { id: 'inventory', name: 'Inventory Management', description: 'A placeholder for tracking stock on hand. Functionality comes later.', icon: Package, route: '/tools/inventory', available: true, category: 'Shipping & warehouse' }
+  { id: 'inventory', name: 'Inventory Management', description: 'Scan racks and shelves, import AP+ stock, and run team inventory counts.', icon: Package, route: '/tools/inventory', available: true, category: 'Shipping & warehouse' }
 ];
