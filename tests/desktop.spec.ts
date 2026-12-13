@@ -211,16 +211,16 @@ test('raffle saves names across reload and restart, draws only current entries, 
   }
   await page.getByRole('link', { name: 'All tools', exact: true }).click();
   await openRaffle();
-  await expect(page.getByRole('listitem')).toHaveCount(2);
+  await expect(page.locator('main').getByRole('listitem')).toHaveCount(2);
   await page.reload();
-  await expect(page.getByRole('listitem')).toHaveCount(2);
+  await expect(page.locator('main').getByRole('listitem')).toHaveCount(2);
   await app.close();
   const env: Record<string, string> = { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), TOOLKIT_TEST_DATA: testProfile };
   delete env.ELECTRON_RUN_AS_NODE;
   app = await electron.launch({ args: ['.'], env });
   page = await app.firstWindow();
   await openRaffle();
-  await expect(page.getByRole('listitem')).toHaveCount(2);
+  await expect(page.locator('main').getByRole('listitem')).toHaveCount(2);
   for (let i = 0; i < 5; i++) {
     await page.getByRole('button', { name: 'Raffle', exact: true }).click();
     await expect(page.locator('.raffle-winner')).toHaveText(/^(Alice|Bob)$/);
@@ -233,7 +233,7 @@ test('raffle saves names across reload and restart, draws only current entries, 
   await page.getByRole('button', { name: 'Remove Bob', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Raffle', exact: true })).toBeDisabled();
   await page.reload();
-  await expect(page.getByRole('listitem')).toHaveCount(0);
+  await expect(page.locator('main').getByRole('listitem')).toHaveCount(0);
 });
 
 

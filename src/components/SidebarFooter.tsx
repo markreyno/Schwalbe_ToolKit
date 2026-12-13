@@ -1,8 +1,20 @@
 import { useEffect, useState } from 'react';
+import { Download, RefreshCw } from 'lucide-react';
 import type { UpdateState } from '../../shared/protocol';
 import { useSidebar } from '../contexts/SidebarContext';
 
 import pkg from '../../package.json';
+
+const updateLabels: Record<UpdateState['status'], string> = {
+  disabled: 'Updates available in installed app',
+  idle: 'Check for updates',
+  checking: 'Checking…',
+  available: '', // set from version below
+  current: 'Up to date · Check again',
+  downloading: '', // set from percent below
+  ready: 'Restart to update',
+  error: 'Retry update check',
+};
 
 function statusLabel(state: UpdateState | null): string {
   if (!state || state.status === 'checking') return 'Checking...';
@@ -10,6 +22,12 @@ function statusLabel(state: UpdateState | null): string {
   if (state.status === 'available' || state.status === 'ready') return 'Update available';
   if (state.status === 'downloading') return 'Downloading update...';
   return 'System up to date';
+}
+
+function updateButtonLabel(state: UpdateState): string {
+  if (state.status === 'available') return `Download v${state.version}`;
+  if (state.status === 'downloading') return `Downloading ${state.percent ?? 0}%`;
+  return updateLabels[state.status];
 }
 
 export function SidebarFooter() {
@@ -33,6 +51,7 @@ export function SidebarFooter() {
   const version = state?.currentVersion ?? pkg.version;
   const status = statusLabel(state);
   const statusOk = status === 'System up to date';
+  const action = state?.status === 'available' ? 'download' : state?.status === 'ready' ? 'install' : 'check';
 
   return (
     <footer className="app-sidebar__footer">
@@ -53,6 +72,24 @@ export function SidebarFooter() {
           {status}
         </p>
       )}
+      {!collapsed && state ? (
+        <>
+          <button
+            type="button"
+            className="update-button app-sidebar__update-btn"
+            disabled={['disabled', 'checking', 'downloading'].includes(state.status)}
+            onClick={() => {
+              void window.toolkit.updates(action).then(setState).catch(() =>
+                setState({ ...state, status: 'error', message: 'Unable to check for updates. Please try again.' }),
+              );
+            }}
+          >
+            {state.status === 'available' ? <Download size={13} /> : <RefreshCw size={13} />}
+            <span>{updateButtonLabel(state)}</span>
+          </button>
+          {state.status === 'error' ? <p className="update-error">{state.message}</p> : null}
+        </>
+      ) : null}
     </footer>
   );
 }

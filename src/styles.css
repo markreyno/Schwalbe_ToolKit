@@ -83,6 +83,7 @@ h1{font-weight:750;letter-spacing:-1.1px}.subtitle{color:#61717c}.eyebrow{color:
 .app-sidebar__footer-dot{width:7px;height:7px;border-radius:50%;background:#cbd5e1;flex-shrink:0}
 .app-sidebar__footer-dot.ok{background:#22c55e}
 .app-sidebar__footer-dot.pending{background:#f59e0b}
+.app-sidebar__update-btn{margin-top:4px;padding-left:0;padding-right:0}
 .topbar-breadcrumb{display:flex;align-items:center;gap:12px;min-width:0}
 .topbar-expand-sidebar{display:grid;place-items:center;width:34px;height:34px;border-radius:8px;background:#fff;border:1px solid #e2e8f0;color:#64748b;flex-shrink:0}
 .topbar-expand-sidebar:hover{background:#f8fafc;color:#080a0b}
