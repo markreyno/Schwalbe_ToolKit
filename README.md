@@ -2,6 +2,8 @@
 
 A local desktop tool hub built with Electron, React, TypeScript, TanStack Router, and TanStack Query. Python implements both the counter and pallet label logic. Electron connects the Python-generated labels to OS-installed printer drivers.
 
+**UI and branding:** see [`docs/DESIGN_LANGUAGE.md`](docs/DESIGN_LANGUAGE.md). Agents and contributors must follow [`AGENTS.md`](AGENTS.md) when adding or changing pages.
+
 ## Run the desktop app
 
 Download and run the latest **Schwalbe-ToolKit-Setup** installer from [GitHub Releases](https://github.com/markreyno/Schwalbe_ToolKit/releases/latest). It installs the app and bundled Python backend, and creates a desktop shortcut. No separate Python installation is required.

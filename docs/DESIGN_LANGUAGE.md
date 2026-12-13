@@ -225,3 +225,51 @@ All directions stay within this design language.
 | `docs/DESIGN_LANGUAGE.md` | This file — update when storefront theme or corporate brand changes |
 
 When the public site theme changes, re-fetch `:root` custom properties from the homepage HTML and adjust §2 and §8 accordingly.
+
+---
+
+## 11. For agents — new or updated pages
+
+**Read this file before any UI work.** Repository entry points:
+
+| File | Purpose |
+|------|---------|
+| [`AGENTS.md`](../AGENTS.md) | Required checklist for coding agents |
+| [`.cursor/rules/design-language.mdc`](../.cursor/rules/design-language.mdc) | Cursor rule for `src/**` and `web/**` UI |
+| `src/styles.css` | Desktop Electron app styles and tokens |
+| `web/src/styles.css` | Browser hub (`web/`) — keep tokens in sync with desktop |
+
+### Standard desktop tool page
+
+```tsx
+<>
+  <Link to="/" className="back-link"><ArrowLeft size={16} /> All tools</Link>
+  <header className="page-heading">
+    <div>
+      <p className="eyebrow">CATEGORY IN CAPS</p>
+      <h1>Tool name</h1>
+      <p className="subtitle">One sentence on what this tool does.</p>
+    </div>
+    {/* optional icon */}
+  </header>
+  {error && <p role="alert" className="freight-error">{error}</p>}
+  {/* freight-layout | water-layout | pallet-grid | library-layout | remote-access */}
+</>
+```
+
+Admin-only routes (`/administration`, `/remote-access`) use the same **eyebrow + `page-heading` + `subtitle`** pattern; include `back-link` when the screen is not the hub.
+
+### Reuse these classes (do not invent new colors)
+
+| Pattern | Classes |
+|---------|---------|
+| White card panel | `freight-panel`, `water-panel`, `pallet-panel` |
+| Errors | `freight-error`, `error-panel` |
+| Primary / secondary button in panels | `water-primary`, `freight-panel` default + `btn-primary` / `btn-secondary` |
+| Tables | `tool-data-table`, `status-text` + `success` / `danger` / `muted` |
+| Emphasis / edit forms | `panel-emphasis`, `panel-form-header`, `panel-form-grid` |
+| Activity log | `water-log`, `water-log-title` |
+
+### Web hub (`web/`)
+
+Same brand tokens and hub/tool card patterns. Inventory admin UI uses `inv-*` classes defined in `web/src/styles.css`; new web tools should follow `web/src/pages/ToolPage.tsx` and this document.

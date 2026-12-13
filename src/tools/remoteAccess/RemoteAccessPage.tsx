@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Globe, Power } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { ArrowLeft, Globe, Power } from 'lucide-react';
 import type { RemoteAccessState } from '../../../electron/remoteAccessConfig';
 
 const empty: RemoteAccessState = {
@@ -76,6 +77,7 @@ export function RemoteAccessPage() {
   const form = { publicOrigin: origin, teamDomain: team, accessAud: aud, employeeDomain: domain, adminEmails: admins, accessTested: tested };
 
   return <div className="remote-access">
+    <Link to="/" className="back-link"><ArrowLeft size={16}/> All tools</Link>
     <header className="page-heading">
       <div>
         <p className="eyebrow">HOST COMPUTER ONLY</p>

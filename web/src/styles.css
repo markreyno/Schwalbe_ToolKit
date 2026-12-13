@@ -1,6 +1,14 @@
+/* Brand/UI tokens — keep aligned with docs/DESIGN_LANGUAGE.md and src/styles.css */
 :root {
   --brand-blue: #d4ebf8;
+  --brand-blue-hover: #c2e2f2;
   --brand-ink: #080a0b;
+  --brand-ink-hover: #26343b;
+  --surface-page: #f5f8fa;
+  --border-default: #d6e1e7;
+  --text-secondary: #61717c;
+  --text-muted: #72828d;
+  --focus-ring: #39738f;
   font-family: Inter, "Segoe UI", Arial, sans-serif;
   color: var(--brand-ink);
   background: #f5f8fa;
