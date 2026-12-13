@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from api.access import access_decision, remote_auth_enabled
 from api.admin import router as admin_router
 from api.admin import start_backup_scheduler
-from api.admin_auth import current_actor
+from api.admin_auth import Actor, current_actor
 from api.db import close_pool, connection, open_pool
 
 TOOL_ID = re.compile(r"^[a-z0-9-]{1,64}$")
@@ -171,11 +171,21 @@ def workspace() -> dict:
     return workspace_json(row)
 
 
-def signed_in(request: Request):
+def signed_in(request: Request) -> Actor:
     actor = current_actor(request)
     if actor is None:
         raise HTTPException(401, "Sign in to open the toolkit.")
     return actor
+
+
+def browsing_actor(request: Request) -> Actor:
+    """Remote Access requires a signed-in employee; local hub allows anonymous employee catalog."""
+    if remote_auth_enabled():
+        return signed_in(request)
+    actor = current_actor(request)
+    if actor is not None:
+        return actor
+    return Actor(email="", role="employee", permissions=[])
 
 
 @app.get("/api/session")
@@ -185,7 +195,7 @@ def session(request: Request) -> dict:
 
 @app.get("/api/tools")
 def tools(request: Request, q: str = "") -> list[dict]:
-    actor = signed_in(request)
+    actor = browsing_actor(request)
     query = q.strip()
     if len(query) > 80:
         raise HTTPException(400, "Search text is too long.")
@@ -204,7 +214,7 @@ def tools(request: Request, q: str = "") -> list[dict]:
 
 @app.get("/api/tools/{tool_id}")
 def tool(tool_id: str, request: Request) -> dict:
-    actor = signed_in(request)
+    actor = browsing_actor(request)
     if not TOOL_ID.match(tool_id):
         raise HTTPException(404, "Tool was not found.")
     with connection() as conn:
