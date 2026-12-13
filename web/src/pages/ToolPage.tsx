@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { toolIcon } from '../icons';
+import { InventoryPage } from '../tools/inventory/InventoryPage';
 import type { Tool } from '../types';
 
 export function ToolPage() {
@@ -30,6 +31,8 @@ export function ToolPage() {
       </>
     );
   }
+
+  if (tool.id === 'inventory') return <InventoryPage />;
 
   const Icon = toolIcon(tool.icon);
   return (
