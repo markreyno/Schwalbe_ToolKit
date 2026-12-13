@@ -1,0 +1,21 @@
+---
+description: Schwalbe ToolKit UI must follow the project design language
+globs:
+  - src/**/*.tsx
+  - src/**/*.css
+  - web/src/**/*.tsx
+  - web/src/**/*.css
+  - docs/DESIGN_LANGUAGE.md
+alwaysApply: false
+---
+
+# Design language
+
+Before creating or editing UI in this repository, read **`docs/DESIGN_LANGUAGE.md`** in full.
+
+- Use CSS variables and classes from `src/styles.css`; avoid inline styles and raw hex for brand colors.
+- Match the standard tool page structure (`back-link`, `page-heading`, panels, `freight-error`).
+- Primary actions: `--brand-ink` on white text. Secondary: `--brand-blue` with ink text.
+- Operational alerts (picker water) keep existing `.water-*` semantics.
+
+See **`AGENTS.md`** for the complete agent checklist.

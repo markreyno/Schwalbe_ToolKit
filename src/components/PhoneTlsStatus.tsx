@@ -25,7 +25,7 @@ export function PhoneTlsStatus({ tls }: { tls?: PhoneTlsState }) {
         <>
           <p className="freight-muted">CA fingerprint: <code>{tls.caFingerprint}</code></p>
           <p className="freight-muted">One-time CA trust (HTTP bootstrap only, port 48730): <code>{tls.caTrustHttpUrl}</code></p>
-          {tls.caTrustQr && <img src={tls.caTrustQr} alt="Scan to trust desktop CA" style={{ maxWidth: 200 }} />}
+          {tls.caTrustQr && <img src={tls.caTrustQr} alt="Scan to trust desktop CA" />}
         </>
       )}
     </div>
