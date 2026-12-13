@@ -53,43 +53,52 @@ export function SidebarFooter() {
   const statusOk = status === 'System up to date';
   const action = state?.status === 'available' ? 'download' : state?.status === 'ready' ? 'install' : 'check';
 
+  const showUpdateButton = Boolean(state && state.status !== 'disabled');
+
   return (
     <footer className="app-sidebar__footer">
-      <div className="app-sidebar__footer-row">
-        {!collapsed && <span className="app-sidebar__footer-brand">Schwalbe ToolKit</span>}
-        {!collapsed && <span className="app-sidebar__footer-version">v{version}</span>}
-        {collapsed && (
-          <span
-            className={`app-sidebar__footer-dot ${statusOk ? 'ok' : 'pending'}`}
-            title={`v${version} · ${status}`}
-            aria-hidden
-          />
-        )}
-      </div>
-      {!collapsed && (
-        <p className="app-sidebar__footer-status" aria-live="polite">
-          <span className={`app-sidebar__footer-dot ${statusOk ? 'ok' : 'pending'}`} aria-hidden />
-          {status}
-        </p>
+      {collapsed ? (
+        <span
+          className={`app-sidebar__footer-dot ${statusOk ? 'ok' : 'pending'}`}
+          title={`v${version} · ${status}`}
+          aria-hidden
+        />
+      ) : (
+        <div className="app-sidebar__footer-body">
+          <div className="app-sidebar__footer-meta">
+            <span className="app-sidebar__footer-brand">ToolKit</span>
+            <span className="app-sidebar__footer-version">v{version}</span>
+          </div>
+          <p className="app-sidebar__footer-status" aria-live="polite">
+            <span className={`app-sidebar__footer-dot ${statusOk ? 'ok' : 'pending'}`} aria-hidden />
+            {status}
+          </p>
+          {showUpdateButton ? (
+            <>
+              <button
+                type="button"
+                className="update-button app-sidebar__update-btn"
+                disabled={['checking', 'downloading'].includes(state!.status)}
+                onClick={() => {
+                  void window.toolkit.updates(action).then(setState).catch(() =>
+                    setState({
+                      ...state!,
+                      status: 'error',
+                      message: 'Unable to check for updates. Please try again.',
+                    }),
+                  );
+                }}
+              >
+                {state!.status === 'available' ? <Download size={13} /> : <RefreshCw size={13} />}
+                <span>{updateButtonLabel(state!)}</span>
+              </button>
+              {state!.status === 'error' ? (
+                <p className="update-error app-sidebar__update-error">{state!.message}</p>
+              ) : null}
+            </>
+          ) : null}
+        </div>
       )}
-      {!collapsed && state ? (
-        <>
-          <button
-            type="button"
-            className="update-button app-sidebar__update-btn"
-            disabled={['disabled', 'checking', 'downloading'].includes(state.status)}
-            onClick={() => {
-              void window.toolkit.updates(action).then(setState).catch(() =>
-                setState({ ...state, status: 'error', message: 'Unable to check for updates. Please try again.' }),
-              );
-            }}
-          >
-            {state.status === 'available' ? <Download size={13} /> : <RefreshCw size={13} />}
-            <span>{updateButtonLabel(state)}</span>
-          </button>
-          {state.status === 'error' ? <p className="update-error">{state.message}</p> : null}
-        </>
-      ) : null}
     </footer>
   );
 }

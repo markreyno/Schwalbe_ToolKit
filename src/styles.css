@@ -74,17 +74,17 @@ h1{font-weight:750;letter-spacing:-1.1px}.subtitle{color:#61717c}.eyebrow{color:
 .app-sidebar__rail-btn{position:relative}
 .app-sidebar__rail-badge{position:absolute;top:4px;right:4px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#b83d35;color:#fff;font-size:9px;font-weight:700;display:grid;place-items:center}
 .app-sidebar__hub-link .nav-due-count{margin-left:auto}
-.app-sidebar__footer{margin-top:auto;border-top:1px solid #f1f5f9;padding:14px 14px 16px}
-.app-sidebar.is-collapsed .app-sidebar__footer{display:flex;justify-content:center;padding:12px 8px 16px}
-.app-sidebar__footer-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.app-sidebar__footer-brand{font-size:11px;font-weight:650;color:#334155}
-.app-sidebar__footer-version{font-size:10px;color:#94a3b8;font-weight:600}
-.app-sidebar__footer-status{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:10px;color:#64748b}
+.app-sidebar__footer{margin-top:auto;border-top:1px solid #f1f5f9;padding:12px 14px 16px;width:100%;display:flex;flex-direction:column;align-items:stretch;box-sizing:border-box}
+.app-sidebar.is-collapsed .app-sidebar__footer{align-items:center;padding:12px 8px 16px}
+.app-sidebar__footer-body{display:flex;flex-direction:column;align-items:stretch;width:100%;gap:6px}
+.app-sidebar__footer-meta{display:flex;align-items:baseline;justify-content:space-between;gap:8px;width:100%}
+.app-sidebar__footer-brand{font-size:11px;font-weight:650;color:#334155;letter-spacing:.02em}
+.app-sidebar__footer-version{font-size:10px;color:#94a3b8;font-weight:600;flex-shrink:0}
+.app-sidebar__footer-status{display:flex;align-items:center;gap:6px;margin:0;font-size:10px;line-height:1.4;color:#64748b}
 .app-sidebar__footer-dot{width:7px;height:7px;border-radius:50%;background:#cbd5e1;flex-shrink:0}
 .app-sidebar__footer-dot.ok{background:#22c55e}
 .app-sidebar__footer-dot.pending{background:#f59e0b}
-.app-sidebar__update-btn{margin-top:4px;padding-left:0;padding-right:0}
-.topbar-breadcrumb{display:flex;align-items:center;gap:12px;min-width:0}
-.topbar-expand-sidebar{display:grid;place-items:center;width:34px;height:34px;border-radius:8px;background:#fff;border:1px solid #e2e8f0;color:#64748b;flex-shrink:0}
-.topbar-expand-sidebar:hover{background:#f8fafc;color:#080a0b}
+.app-sidebar__update-btn{margin:0;padding:8px 0;width:100%;justify-content:flex-start}
+.app-sidebar__update-error{padding:0;margin:0}
+.main-shell--no-topbar .topbar{display:none}
 @media(prefers-reduced-motion:reduce){.app-sidebar,.main-shell{transition:none!important}}

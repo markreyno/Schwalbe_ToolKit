@@ -17,7 +17,7 @@ function toolActive(pathname: string, tool: Tool) {
 }
 
 export function AppSidebar() {
-  const { collapsed, toggleCollapsed, setCollapsed } = useSidebar();
+  const { collapsed, toggleCollapsed } = useSidebar();
   const pathname = useRouterState({ select: s => s.location.pathname });
   const hubListId = useId();
   const [hubOpen, setHubOpen] = useState(() => isHubPath(pathname));
@@ -152,20 +152,5 @@ export function AppSidebar() {
 
       <SidebarFooter />
     </aside>
-  );
-}
-
-export function TopbarSidebarExpand() {
-  const { collapsed, setCollapsed } = useSidebar();
-  if (!collapsed) return null;
-  return (
-    <button
-      type="button"
-      className="topbar-expand-sidebar"
-      onClick={() => setCollapsed(false)}
-      aria-label="Expand sidebar"
-    >
-      <PanelLeftOpen size={18} />
-    </button>
   );
 }

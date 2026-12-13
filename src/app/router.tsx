@@ -13,53 +13,19 @@ import { RafflePage } from '../tools/raffle/RafflePage';
 import { PickerWaterPage } from '../tools/pickerWater/PickerWaterPage';
 import { InventoryPage } from '../tools/inventory/InventoryPage';
 import { duePickers, usePickers, useToday } from '../tools/pickerWater/store';
-import { AppSidebar, TopbarSidebarExpand } from '../components/AppSidebar';
+import { AppSidebar } from '../components/AppSidebar';
 import { SidebarProvider, useSidebar } from '../contexts/SidebarContext';
-import { tools } from './toolRegistry';
-
-const routeTitles: Record<string, string> = {
-  '/': 'Tool hub',
-  '/tools/library': 'Library',
-  '/tools/connect-pwa': 'Connect PWA',
-  '/tools/freight-pictures': 'Freight Pictures',
-  '/tools/palletvision-collector': 'PalletVision Data Collector',
-  '/tools/raffle': 'Uline Raffle',
-  '/tools/pallet': 'Pallet Label Printer',
-  '/tools/picker-water': 'Picker Water Scheduler',
-  '/tools/inventory': 'Inventory Management',
-  '/tools/counter': 'Counter',
-  '/remote-access': 'Remote access',
-  '/administration': 'Administration',
-};
-
-function shellTitle(pathname: string) {
-  if (routeTitles[pathname]) return routeTitles[pathname];
-  const tool = tools.find(t => t.route === pathname);
-  return tool?.name ?? 'Tool hub';
-}
 
 function ShellLayout() {
   const { collapsed } = useSidebar();
   const dueCount = duePickers(usePickers(), useToday()).length;
   const pathname = useRouterState({ select: state => state.location.pathname });
   const isHome = pathname === '/';
-  const toolTitle = shellTitle(pathname);
 
   return (
     <div className={`app-shell ${collapsed ? 'sidebar-collapsed' : 'sidebar-expanded'}`}>
       <AppSidebar />
-      <div className="main-shell">
-        <div className="topbar">
-          <div className="topbar-breadcrumb">
-            <TopbarSidebarExpand />
-            <span>
-              Workspace <span>/</span> <strong>{toolTitle}</strong>
-            </span>
-          </div>
-          <span className="local-badge">
-            <span /> Local workspace
-          </span>
-        </div>
+      <div className="main-shell main-shell--no-topbar">
         {dueCount > 0 && isHome && (
           <Link to="/tools/picker-water" className="global-water-banner" role="status">
             <Forklift size={17} />
