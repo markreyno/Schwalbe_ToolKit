@@ -12,7 +12,7 @@ const server = spawn(pythonPath(root), ['-m', 'uvicorn', 'api.main:app', '--host
   env: {
     ...process.env,
     TOOLKIT_WEB_ENV: 'development',
-    DATABASE_URL: process.env.DATABASE_URL?.trim() || containerDatabaseUrl
+    DATABASE_URL: containerDatabaseUrl()
   }
 });
 const vite = spawn(process.execPath, ['node_modules/vite/bin/vite.js'], {

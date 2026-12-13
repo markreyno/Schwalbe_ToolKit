@@ -8,7 +8,7 @@ import path from 'node:path';
 import { installOfficialCloudflared } from './cloudflaredBinary';
 import { enablementError, normalizeAdminEmails, normalizeAud, normalizeDatabaseUrl, normalizeEmployeeDomain, normalizeTeamDomain, normalizeTunnelToken, publicOrigin, remoteAccessState, type RemoteAccessState, type RemoteSettings } from './remoteAccessConfig';
 import { FASTAPI_PORT, RemoteAccessController, type SpawnedProcess } from './remoteAccessManager';
-import { LOCAL_DATABASE_URL, describeDatabase } from './adminControl';
+import { describeDatabase, localDatabaseUrl } from './adminControl';
 import { hostAdminToken, setHostControl, type HostLaunchExtras } from './hostControl';
 import { readHostSecrets, writeHostSecrets, type HostSecrets } from './secretStore';
 
@@ -28,6 +28,7 @@ type Secrets = HostSecrets;
 export async function registerRemoteAccess(window: () => BrowserWindow | null) {
   const directory = path.join(app.getPath('userData'), 'remote-access');
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  const localDatabasePassword = await ensureLocalDatabasePassword(directory, webRoot());
   await chmod(directory, 0o700).catch(() => undefined);
   const settingsPath = path.join(directory, 'settings.json');
   const secretsPath = path.join(directory, 'secrets.json');
@@ -109,7 +110,7 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
     const aud = normalizeAud(settings.accessAud);
     const domain = normalizeEmployeeDomain(settings.employeeDomain);
     const admins = normalizeAdminEmails(settings.adminEmails);
-    const databaseUrl = secrets.databaseUrl.trim() ? normalizeDatabaseUrl(secrets.databaseUrl) : LOCAL_DATABASE_URL;
+    const databaseUrl = secrets.databaseUrl.trim() ? normalizeDatabaseUrl(secrets.databaseUrl) : localDatabaseUrl(localDatabasePassword);
     if (!origin || !team || !aud || !domain || !admins?.length || !databaseUrl || !secrets.token) throw new Error('Remote access settings are incomplete.');
     const cwd = webRoot();
     if (!existsSync(path.join(cwd, 'api', 'main.py'))) throw new Error('The website server files were not found next to the desktop app.');
@@ -165,6 +166,7 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
     snapshot,
     controller,
     databaseUrl: () => secrets.databaseUrl,
+    localDatabasePassword,
     hostVerifier: () => secrets.hostVerifier,
     python: () => pythonCommand(webRoot()),
     webRoot,
@@ -285,6 +287,19 @@ function terminate(child: ChildProcess) {
 async function probeHealth(localToken: string) {
   const response = await fetch(`http://127.0.0.1:${FASTAPI_PORT}/api/health`, { headers: { 'x-toolkit-local-token': localToken } });
   return response.ok;
+}
+
+async function ensureLocalDatabasePassword(directory: string, website: string) {
+  const candidates = [path.join(website, '.local', 'postgres-password'), path.join(directory, 'local-db-password')];
+  for (const file of candidates) {
+    if (!existsSync(file)) continue;
+    const saved = (await readFile(file, 'utf8')).trim();
+    if (/^[A-Za-z0-9]{24,128}$/.test(saved)) return saved;
+  }
+  const created = randomBytes(24).toString('hex');
+  const writable = path.join(directory, 'local-db-password');
+  await writeFile(writable, `${created}\n`, { mode: 0o600 });
+  return created;
 }
 
 function webRoot() {

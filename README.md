@@ -19,7 +19,7 @@ If Python is not on PATH, set `$env:PYTHON_PATH` to its executable before runnin
 
 ## Website
 
-The tool hub is also a React website in `web/`. It keeps the desktop hub layout. A FastAPI service reads and writes PostgreSQL: tool names, descriptions, welcome copy, and the test notification. PostgreSQL runs in Docker.
+The tool hub is also a React website in `web/`. It keeps the desktop hub layout. A FastAPI service reads and writes PostgreSQL: tool names, descriptions, welcome copy, and the test notification. PostgreSQL runs in Docker. The site opens on a sign-in page. Employees and administrators use that same page, and the account decides which tools appear. Administrators also see Connect PWA, PalletVision Data Collector, and Administration.
 
 Inventory Management is one of those tools. Opening it shows the same screen as the desktop tool: connect to the inventory server, then scan, count, and review. The other tools still run in the desktop app.
 

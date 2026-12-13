@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildDatabaseUrl, checkVerifier, composeArgs, confirmMatches, createVerifier, describeDatabase, LOCAL_DATABASE_URL } from '../electron/adminControl.ts';
+import { buildDatabaseUrl, checkVerifier, composeArgs, confirmMatches, createVerifier, describeDatabase, localDatabaseUrl } from '../electron/adminControl.ts';
 import { RemoteAccessController, type RemoteAccessLaunch, type SpawnedProcess } from '../electron/remoteAccessManager.ts';
 import { seal, unseal } from '../electron/secretStore.ts';
 import { EventEmitter } from 'node:events';
@@ -31,9 +31,13 @@ test('database settings shown to the desktop do not include the password', () =>
   assert.equal(described.passwordConfigured, true);
   assert.equal(described.host, 'db.internal');
   assert.equal(JSON.stringify(described).includes(secret), false);
-  assert.equal(describeDatabase(LOCAL_DATABASE_URL).mode, 'local');
-  assert.equal(JSON.stringify(describeDatabase(LOCAL_DATABASE_URL)).includes('schwalbe:schwalbe'), false);
-  assert.equal(buildDatabaseUrl({ mode: 'local', host: '', port: 0, database: '', user: '', password: '', sslMode: 'disable' }), LOCAL_DATABASE_URL);
+  const localPassword = 'a'.repeat(24);
+  const localUrl = localDatabaseUrl(localPassword);
+  assert.ok(localUrl);
+  assert.equal(describeDatabase(localUrl).mode, 'local');
+  assert.equal(JSON.stringify(describeDatabase(localUrl)).includes(localPassword), false);
+  assert.equal(buildDatabaseUrl({ mode: 'local', host: '', port: 0, database: '', user: '', password: localPassword, sslMode: 'disable' }), localUrl);
+  assert.equal(buildDatabaseUrl({ mode: 'local', host: '', port: 0, database: '', user: '', password: '', sslMode: 'disable' }), null);
   assert.equal(buildDatabaseUrl({ mode: 'remote', host: 'bad host', port: 5432, database: 'db', user: 'app', password: secret, sslMode: 'require' }), null);
 });
 

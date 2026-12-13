@@ -5,18 +5,14 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
-# Matches web/docker-compose.yml. The container listens on localhost only.
-LOCAL_DATABASE_URL = "postgresql://schwalbe:schwalbe@127.0.0.1:5432/schwalbe_toolkit"
 _pool: ConnectionPool | None = None
 
 
 def database_url() -> str:
     configured = os.environ.get("DATABASE_URL", "").strip()
-    if configured:
-        return configured
-    if os.environ.get("TOOLKIT_WEB_ENV") == "production":
+    if not configured:
         raise RuntimeError("DATABASE_URL is required.")
-    return LOCAL_DATABASE_URL
+    return configured
 
 
 def open_pool() -> ConnectionPool:

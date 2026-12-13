@@ -22,6 +22,7 @@ export type HostControl = {
   applyEnabled: (enabled: boolean) => Promise<void>;
   controller: RemoteAccessController;
   databaseUrl: () => string;
+  localDatabasePassword: string;
   hostVerifier: () => string;
   python: () => string;
   webRoot: () => string;

@@ -4,11 +4,12 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { toolIcon } from '../icons';
 import { InventoryPage } from '../tools/inventory/InventoryPage';
-import type { Tool } from '../types';
+import type { SessionProfile, Tool } from '../types';
 
 export function ToolPage() {
   const { id = '' } = useParams();
-  const tools = useQuery({ queryKey: ['tools'], queryFn: () => api<Tool[]>('/api/tools') });
+  const session = useQuery({ queryKey: ['session'], queryFn: () => api<SessionProfile>('/api/session'), retry: false });
+  const tools = useQuery({ queryKey: ['tools', session.data?.role], queryFn: () => api<Tool[]>('/api/tools'), enabled: Boolean(session.data) });
   const tool = tools.data?.find(item => item.id === id);
 
   if (tools.isPending) return <p className="status-line" role="status">Loading tool…</p>;

@@ -4,7 +4,7 @@ import { Bell, Forklift, Search, X } from 'lucide-react';
 import { api } from '../api';
 import { ToolCard } from '../components/ToolCard';
 import supersign from '../assets/schwalbe-supersign.png';
-import type { Announcement, Tool, Workspace } from '../types';
+import type { Announcement, SessionProfile, Tool, Workspace } from '../types';
 
 function BannerHeading({ text }: { text: string }) {
   const lines = text.split('\n');
@@ -25,7 +25,8 @@ export function ToolHub() {
   const [search, setSearch] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const workspace = useQuery({ queryKey: ['workspace'], queryFn: () => api<Workspace>('/api/workspace') });
-  const tools = useQuery({ queryKey: ['tools'], queryFn: () => api<Tool[]>('/api/tools') });
+  const session = useQuery({ queryKey: ['session'], queryFn: () => api<SessionProfile>('/api/session'), retry: false });
+  const tools = useQuery({ queryKey: ['tools', session.data?.role], queryFn: () => api<Tool[]>('/api/tools'), enabled: Boolean(session.data) });
   const announcements = useQuery({ queryKey: ['announcements'], queryFn: () => api<Announcement[]>('/api/announcements') });
   const announce = useMutation({
     mutationFn: () => api<Announcement>('/api/announcements', { method: 'POST', body: JSON.stringify({ kind: 'demo' }) }),

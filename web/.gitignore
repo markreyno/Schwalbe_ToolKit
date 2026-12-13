@@ -4,3 +4,4 @@ dist/
 .pglite/
 __pycache__/
 .pytest_cache/
+.local/

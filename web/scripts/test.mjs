@@ -11,7 +11,7 @@ const result = spawnSync(pythonPath(root), ['-m', 'pytest', 'tests', '-q'], {
   stdio: 'inherit',
   env: {
     ...process.env,
-    DATABASE_URL: process.env.DATABASE_URL?.trim() || containerDatabaseUrl
+    DATABASE_URL: containerDatabaseUrl()
   }
 });
 process.exit(result.status ?? 1);

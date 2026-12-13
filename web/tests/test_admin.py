@@ -14,6 +14,7 @@ from tests.test_access import TEAM, bearer, certs, issue
 
 PASSWORD = "correct-horse-1"
 SECRET = "UniqueSecret99xx"
+HOST = "c" * 32
 
 
 @pytest.fixture
@@ -22,7 +23,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TOOLKIT_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("TOOLKIT_DATABASE_MODE", "local")
     monkeypatch.delenv("TOOLKIT_REMOTE_AUTH", raising=False)
-    monkeypatch.delenv("TOOLKIT_HOST_ADMIN_TOKEN", raising=False)
+    monkeypatch.setenv("TOOLKIT_HOST_ADMIN_TOKEN", HOST)
     clear_login_failures()
     set_dump_runner(lambda path: path.write_bytes(b"PGDMP-admin-test"))
     restored: list[str] = []
@@ -46,11 +47,36 @@ def sign_in(client: TestClient, email="lead@schwalbe.example", password=PASSWORD
     created = client.post(
         "/api/admin/bootstrap",
         json={"email": email, "displayName": "Lead", "password": password, "confirm": "CREATE ADMIN"},
+        headers={"x-toolkit-host-admin": HOST},
     )
     assert created.status_code == 201
     assert password not in created.text
     assert "toolkit_admin_session=" not in created.text
     return created
+
+
+def test_employee_sign_in_opens_the_toolkit_without_administration(client: TestClient):
+    sign_in(client)
+    created = client.post(
+        "/api/admin/employees",
+        json={
+            "email": "floor@schwalbe.example",
+            "displayName": "Floor",
+            "role": "employee",
+            "permissions": [],
+            "password": "floor-pass-1",
+            "confirm": "CREATE",
+        },
+    )
+    assert created.status_code == 201
+    client.post("/api/admin/logout")
+    floor = client.post("/api/admin/login", json={"email": "floor@schwalbe.example", "password": "floor-pass-1"})
+    assert floor.status_code == 200
+    assert floor.json()["role"] == "employee"
+    assert floor.json()["permissions"] == []
+    assert client.get("/api/session").json()["role"] == "employee"
+    assert client.get("/api/admin/employees").status_code == 403
+    client.post("/api/admin/logout")
 
 
 def test_password_hash_and_backup_policy(tmp_path):
@@ -71,12 +97,18 @@ def test_password_hash_and_backup_policy(tmp_path):
 def test_bootstrap_login_and_hidden_session_token(client: TestClient):
     denied = client.get("/api/admin/employees")
     assert denied.status_code == 401
+    unattended = client.post(
+        "/api/admin/bootstrap",
+        json={"email": "lead@schwalbe.example", "displayName": "Lead", "password": PASSWORD, "confirm": "CREATE ADMIN"},
+    )
+    assert unattended.status_code == 403
     created = sign_in(client)
     assert created.json()["role"] == "admin"
     assert "services.control" in created.json()["permissions"]
     again = client.post(
         "/api/admin/bootstrap",
         json={"email": "other@schwalbe.example", "displayName": "Other", "password": PASSWORD, "confirm": "CREATE ADMIN"},
+        headers={"x-toolkit-host-admin": HOST},
     )
     assert again.status_code == 409
     missing = client.post("/api/admin/employees", json={"email": "a@schwalbe.example", "displayName": "A", "role": "employee", "confirm": "NOPE"})
@@ -146,7 +178,7 @@ def test_database_changes_are_audited_without_secrets(client: TestClient, tmp_pa
             "port": 5432,
             "database": "schwalbe_toolkit",
             "user": "schwalbe",
-            "password": "schwalbe",
+            "password": "remote-db-password-1",
             "sslMode": "disable",
             "confirm": "MIGRATE",
         },

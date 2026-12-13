@@ -57,7 +57,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Start PostgreSQL
         working-directory: web
-        run: docker compose up -d --wait
+        run: |
+          password="$(openssl rand -hex 24)"
+          export POSTGRES_PASSWORD="$password"
+          echo "POSTGRES_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=postgresql://schwalbe:${password}@127.0.0.1:5432/schwalbe_toolkit" >> "$GITHUB_ENV"
+          docker compose up -d --wait
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -71,7 +76,6 @@ jobs:
       - name: Test the tool hub API and build the site
         working-directory: web
         env:
-          DATABASE_URL: postgresql://schwalbe:schwalbe@127.0.0.1:5432/schwalbe_toolkit
           TOOLKIT_WEB_ENV: production
         run: npm test && npm run build
 

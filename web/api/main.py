@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from api.access import access_decision, remote_auth_enabled
 from api.admin import router as admin_router
 from api.admin import start_backup_scheduler
+from api.admin_auth import current_actor
 from api.db import close_pool, connection, open_pool
 
 TOOL_ID = re.compile(r"^[a-z0-9-]{1,64}$")
@@ -121,6 +122,7 @@ def tool_json(row: dict) -> dict:
         "category": row["category"],
         "available": bool(row["available"]),
         "sortOrder": row["sort_order"],
+        "audience": row["audience"],
     }
 
 
@@ -169,32 +171,48 @@ def workspace() -> dict:
     return workspace_json(row)
 
 
+def signed_in(request: Request):
+    actor = current_actor(request)
+    if actor is None:
+        raise HTTPException(401, "Sign in to open the toolkit.")
+    return actor
+
+
+@app.get("/api/session")
+def session(request: Request) -> dict:
+    return signed_in(request).public()
+
+
 @app.get("/api/tools")
-def tools(q: str = "") -> list[dict]:
+def tools(request: Request, q: str = "") -> list[dict]:
+    actor = signed_in(request)
     query = q.strip()
     if len(query) > 80:
         raise HTTPException(400, "Search text is too long.")
     pattern = "" if query == "" else like_pattern(query.lower())
     with connection() as conn:
         rows = conn.execute(
-            """select id, name, description, icon, category, available, sort_order
+            """select id, name, description, icon, category, available, sort_order, audience
                from tools
-               where %s = '' or lower(name || ' ' || description || ' ' || category) like %s escape '\\'
+               where (audience = 'employee' or %s = 'admin')
+                 and (%s = '' or lower(name || ' ' || description || ' ' || category) like %s escape '\\')
                order by sort_order""",
-            (query, pattern),
+            (actor.role, query, pattern),
         ).fetchall()
     return [tool_json(row) for row in rows]
 
 
 @app.get("/api/tools/{tool_id}")
-def tool(tool_id: str) -> dict:
+def tool(tool_id: str, request: Request) -> dict:
+    actor = signed_in(request)
     if not TOOL_ID.match(tool_id):
         raise HTTPException(404, "Tool was not found.")
     with connection() as conn:
         row = conn.execute(
-            """select id, name, description, icon, category, available, sort_order
-               from tools where id = %s""",
-            (tool_id,),
+            """select id, name, description, icon, category, available, sort_order, audience
+               from tools
+               where id = %s and (audience = 'employee' or %s = 'admin')""",
+            (tool_id, actor.role),
         ).fetchone()
     if row is None:
         raise HTTPException(404, "Tool was not found.")

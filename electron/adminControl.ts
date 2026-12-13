@@ -1,8 +1,13 @@
 import { scryptSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { confirmPhrases, type PublicDatabase } from '../shared/admin.ts';
 
-export const LOCAL_DATABASE_URL = 'postgresql://schwalbe:schwalbe@127.0.0.1:5432/schwalbe_toolkit';
 const sslModes = new Set(['disable', 'require', 'verify-ca', 'verify-full']);
+const localPasswordPattern = /^[A-Za-z0-9]{24,128}$/;
+
+export function localDatabaseUrl(password: string): string | null {
+  if (!localPasswordPattern.test(password)) return null;
+  return `postgresql://schwalbe:${password}@127.0.0.1:5432/schwalbe_toolkit`;
+}
 
 export function createVerifier(password: string): string {
   const salt = randomBytes(16);
@@ -23,7 +28,7 @@ export function checkVerifier(password: string, stored: string): boolean {
 }
 
 export function buildDatabaseUrl(input: { mode: 'local' | 'remote'; host: string; port: number; database: string; user: string; password: string; sslMode: string }): string | null {
-  if (input.mode === 'local') return LOCAL_DATABASE_URL;
+  if (input.mode === 'local') return localDatabaseUrl(input.password);
   if (!/^[A-Za-z0-9.-]{1,253}$/.test(input.host) || input.host.includes('..') || input.host.startsWith('.')) return null;
   if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) return null;
   if (!/^[A-Za-z0-9_-]{1,63}$/.test(input.database) || !/^[A-Za-z0-9._-]{1,63}$/.test(input.user)) return null;

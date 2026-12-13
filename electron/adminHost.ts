@@ -5,7 +5,7 @@ import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AdminView, ServiceSnapshot } from '../shared/admin';
 import { FASTAPI_PORT, redactSecrets } from './remoteAccessManager';
-import { LOCAL_DATABASE_URL, buildDatabaseUrl, checkVerifier, composeArgs, confirmMatches, createVerifier, describeDatabase, expectedConfirm } from './adminControl';
+import { buildDatabaseUrl, checkVerifier, composeArgs, confirmMatches, createVerifier, describeDatabase, expectedConfirm, localDatabaseUrl } from './adminControl';
 import { getHostControl, hostAdminToken } from './hostControl';
 
 type Session = { token: string; email: string; role: string; permissions: string[]; expiresAt: number };
@@ -55,7 +55,7 @@ export function registerAdmin(window: () => BrowserWindow | null) {
       backupDir: path.join(directory, 'backups'),
       configDir: directory,
       serviceLog: control?.logPath ?? '',
-      databaseMode: describeDatabase(control?.databaseUrl() || LOCAL_DATABASE_URL).mode
+      databaseMode: describeDatabase(control?.databaseUrl() || fallbackLocalUrl(control)).mode
     };
   }
 
@@ -140,11 +140,15 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
     if (service === 'postgres') {
-      await runProcess('docker', composeArgs(control.composeFile(), action), control.databaseUrl());
+      const localUrl = fallbackLocalUrl(control);
+      await runProcess('docker', composeArgs(control.composeFile(), action), [control.databaseUrl() || localUrl, control.localDatabasePassword], {
+        ...process.env,
+        POSTGRES_PASSWORD: control.localDatabasePassword
+      });
       note(`PostgreSQL ${action} finished.`);
       return;
     }
-    const databaseUrl = control.databaseUrl().trim() || LOCAL_DATABASE_URL;
+    const databaseUrl = control.databaseUrl().trim() || fallbackLocalUrl(control);
     await mkdir(path.join(control.directory, 'backups'), { recursive: true, mode: 0o700 }).catch(() => undefined);
     if (service === 'fastapi') {
       if (action === 'stop' || (action === 'restart' && control.snapshot().enabled)) {
@@ -216,7 +220,7 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     await rm(secret, { force: true });
     await rm(pending, { force: true });
     note(`Database connection updated to ${describeDatabase(url).mode} hosting.`);
-    const launchUrl = control.databaseUrl().trim() || LOCAL_DATABASE_URL;
+    const launchUrl = control.databaseUrl().trim() || fallbackLocalUrl(control);
     if (wasServing) await control.controller.startApi(control.buildLaunch(launchUrl, extras()));
   }
 
@@ -226,13 +230,14 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
     const mode = data.mode === 'remote' ? 'remote' : 'local';
+    const password = mode === 'local' ? control.localDatabasePassword : String(data.password ?? '');
     const url = buildDatabaseUrl({
       mode,
       host: String(data.host ?? ''),
       port: Number(data.port ?? 5432),
       database: String(data.database ?? ''),
       user: String(data.user ?? ''),
-      password: String(data.password ?? ''),
+      password,
       sslMode: String(data.sslMode ?? (mode === 'local' ? 'disable' : 'require'))
     });
     if (!url) throw new Error('The database connection settings are incomplete.');
@@ -242,7 +247,7 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     if (control.controller.fastApiReady) {
       const audited = await callApi('/api/admin/database', {
         method: 'POST',
-        body: { mode, host: described.host, port: described.port, database: described.name, user: described.user, password: data.password ?? '', sslMode: described.sslMode, confirm: 'MIGRATE' }
+        body: { mode, host: described.host, port: described.port, database: described.name, user: described.user, password, sslMode: described.sslMode, confirm: 'MIGRATE' }
       });
       if (!audited.ok) throw new Error(messageFrom(audited.body));
     } else {
@@ -312,7 +317,7 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
     const mode = form.mode === 'remote' ? 'remote' : 'local';
-    const url = form.current === true ? (control.databaseUrl().trim() || LOCAL_DATABASE_URL) : buildDatabaseUrl({
+    const url = form.current === true ? (control.databaseUrl().trim() || fallbackLocalUrl(control)) : buildDatabaseUrl({
       mode,
       host: String(form.host ?? ''),
       port: Number(form.port ?? 5432),
@@ -374,10 +379,14 @@ function capture(command: string, args: string[]) {
   });
 }
 
-function runProcess(command: string, args: string[], secret: string) {
+function fallbackLocalUrl(control: { localDatabasePassword: string } | null | undefined) {
+  return localDatabaseUrl(control?.localDatabasePassword ?? '') ?? '';
+}
+
+function runProcess(command: string, args: string[], secrets: string[], env: NodeJS.ProcessEnv = process.env) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const note = (chunk: unknown) => redactSecrets(String(chunk), [secret]);
+    const child = spawn(command, args, { windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const note = (chunk: unknown) => redactSecrets(String(chunk), secrets);
     child.stdout?.on('data', note);
     child.stderr?.on('data', note);
     child.on('error', () => reject(new Error('The service command could not be started.')));

@@ -6,6 +6,13 @@ export type Tool = {
   category: string;
   available: boolean;
   sortOrder: number;
+  audience: 'employee' | 'admin';
+};
+
+export type SessionProfile = {
+  email: string;
+  role: 'employee' | 'admin';
+  permissions: string[];
 };
 
 export type Workspace = {

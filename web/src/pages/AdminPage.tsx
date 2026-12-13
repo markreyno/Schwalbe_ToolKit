@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
-import type { AccessIdentity } from '../types';
 
 const permissions = ['services.control', 'services.logs', 'database.configure', 'database.backup', 'database.restore', 'database.monitor', 'remote.control', 'employees.manage', 'sessions.manage', 'audit.read'];
 
@@ -15,11 +14,8 @@ type Service = { name: string; status: string; detail: string };
 export function AdminPage() {
   const queryClient = useQueryClient();
   const profile = useQuery({ queryKey: ['admin-me'], queryFn: () => api<Profile>('/api/admin/me'), retry: false });
-  const identity = useQuery({ queryKey: ['access'], queryFn: () => api<AccessIdentity>('/api/access/me'), retry: false });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [prompt, setPrompt] = useState<{ phrase: string; message: string; run: (confirm: string) => Promise<void> } | null>(null);
 
   async function run(task: () => Promise<void>) {
@@ -41,21 +37,7 @@ export function AdminPage() {
 
   if (profile.isPending) return <p>Checking administrator access…</p>;
   if (!profile.isSuccess || !profile.data) {
-    const knownEmployee = identity.data?.authenticated && identity.data.role !== 'admin';
-    if (knownEmployee || (profile.error instanceof ApiError && profile.error.status === 403)) {
-      return <section className="admin-panel"><h1>Administration</h1><p>This section is for administrators. Your account does not have an administration permission.</p></section>;
-    }
-    return <section className="admin-panel">
-      <h1>Administration</h1>
-      <p>Sign in with an administrator account. Employees without an assigned administration permission cannot open this section.</p>
-      {error && <p className="error-panel" role="alert">{error}</p>}
-      <form onSubmit={event => { event.preventDefault(); void run(() => api('/api/admin/login', { method: 'POST', body: JSON.stringify({ email, password }) })); }}>
-        <label>Email<input value={email} onChange={event => setEmail(event.target.value)} autoComplete="username" /></label>
-        <label>Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" /></label>
-        <button type="submit" disabled={busy}>Sign in</button>
-      </form>
-      {prompt && <Confirm prompt={prompt} onCancel={() => setPrompt(null)} />}
-    </section>;
+    return <section className="admin-panel"><h1>Administration</h1><p>This section is for administrators. An employee account does not open it.</p></section>;
   }
 
   const allowed = (permission: string) => profile.data?.permissions.includes(permission) ?? false;

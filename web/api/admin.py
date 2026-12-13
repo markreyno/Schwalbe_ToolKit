@@ -109,7 +109,9 @@ def split_database_url(url: str) -> tuple[str, str]:
 
 def build_database_url(mode: str, host: str, port: int, database: str, user: str, password: str, ssl_mode: str) -> str:
     if mode == "local":
-        return "postgresql://schwalbe:schwalbe@127.0.0.1:5432/schwalbe_toolkit"
+        if not re.fullmatch(r"[A-Za-z0-9]{24,128}", password):
+            raise HTTPException(400, "The local database password is not configured on this computer.")
+        return f"postgresql://schwalbe:{quote(password)}@127.0.0.1:5432/schwalbe_toolkit"
     if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", host) or host.startswith(".") or ".." in host:
         raise HTTPException(400, "Enter the database server address.")
     if port < 1 or port > 65535:
@@ -315,15 +317,6 @@ def start_backup_scheduler(stop: threading.Event) -> None:
     threading.Thread(target=loop, name="backup-scheduler", daemon=True).start()
 
 
-def _has_permission(employee_id: int) -> bool:
-    with connection() as conn:
-        row = conn.execute(
-            "select count(*) as count from employee_permissions where employee_id = %s",
-            (employee_id,),
-        ).fetchone()
-    return int(row["count"]) > 0
-
-
 @router.get("/me")
 def me(request: Request) -> dict:
     actor = current_actor(request)
@@ -344,7 +337,7 @@ def bootstrap_state(request: Request) -> dict:
 
 @router.post("/bootstrap")
 async def bootstrap(request: Request) -> JSONResponse:
-    if os.environ.get("TOOLKIT_REMOTE_AUTH") == "1" and not host_admin_token_ok(request):
+    if not host_admin_token_ok(request):
         raise HTTPException(403, "Create the first administrator on the host computer.")
     body = json_body(await request.json())
     require_confirm(body, "CREATE ADMIN")
@@ -386,8 +379,6 @@ async def login(request: Request) -> JSONResponse:
     if row is None or row["revoked_at"] is not None or not verify_password(password, row["password_hash"]):
         login_failed(email)
         raise HTTPException(401, "The email or password was not accepted.")
-    if row["role"] != "admin" and not _has_permission(row["id"]):
-        raise HTTPException(403, ADMIN)
     token, actor = open_password_session(email, row["id"], request)
     write_audit(email, "session.login", email, {})
     response = JSONResponse(actor.public())
@@ -403,12 +394,13 @@ def logout(request: Request) -> JSONResponse:
             conn.execute("update admin_sessions set revoked_at = now() where id = %s", (actor.session_id,))
         write_audit(actor.email, "session.logout", actor.email, {})
     response = JSONResponse({"ok": True})
-    response.delete_cookie(
-        "toolkit_admin_session",
-        path="/api/admin",
-        samesite="strict",
-        secure=os.environ.get("TOOLKIT_REMOTE_AUTH") == "1",
-    )
+    for cookie_path in ("/api", "/api/admin"):
+        response.delete_cookie(
+            "toolkit_admin_session",
+            path=cookie_path,
+            samesite="strict",
+            secure=os.environ.get("TOOLKIT_REMOTE_AUTH") == "1",
+        )
     return response
 
 
@@ -419,7 +411,7 @@ def _attach_session(response: JSONResponse, token: str) -> None:
         httponly=True,
         samesite="strict",
         secure=os.environ.get("TOOLKIT_REMOTE_AUTH") == "1",
-        path="/api/admin",
+        path="/api",
         max_age=8 * 3600,
     )
 

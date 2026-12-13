@@ -1,8 +1,13 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from api.admin_auth import hash_password
 from api.db import connection
 from api.main import app
+
+ADMIN_EMAIL = "catalog-admin@schwalbe.example"
+EMPLOYEE_EMAIL = "catalog-employee@schwalbe.example"
+ACCOUNT_PASSWORD = "catalog-pass-1"
 
 
 @pytest.fixture(scope="module")
@@ -20,6 +25,22 @@ def clear_announcements(client):
         conn.execute("delete from announcements")
 
 
+def account(email: str, role: str) -> None:
+    with connection() as conn:
+        conn.execute("delete from admin_sessions where email = %s", (email,))
+        conn.execute("delete from employees where email = %s", (email,))
+        conn.execute(
+            "insert into employees (email, display_name, role, password_hash) values (%s, %s, %s, %s)",
+            (email, role.title(), role, hash_password(ACCOUNT_PASSWORD)),
+        )
+
+
+def sign_in(client: TestClient, email: str) -> None:
+    signed_in = client.post("/api/admin/login", json={"email": email, "password": ACCOUNT_PASSWORD})
+    assert signed_in.status_code == 200
+    assert signed_in.json()["email"] == email
+
+
 def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     health = client.get("/api/health")
     assert health.status_code == 200
@@ -30,6 +51,22 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     assert workspace["bannerHeading"] == "Good work starts\nwith the right tools."
     assert workspace["appVersion"] == "1.7.9"
 
+    locked = client.get("/api/tools")
+    assert locked.status_code == 401
+    account(ADMIN_EMAIL, "admin")
+    account(EMPLOYEE_EMAIL, "employee")
+    sign_in(client, EMPLOYEE_EMAIL)
+    employee_tools = client.get("/api/tools")
+    assert employee_tools.status_code == 200
+    employee_ids = [tool["id"] for tool in employee_tools.json()]
+    assert "freight-pictures" in employee_ids
+    assert "inventory" in employee_ids
+    assert "connect-pwa" not in employee_ids
+    assert "palletvision-collector" not in employee_ids
+    assert client.get("/api/tools/connect-pwa").status_code == 404
+    assert client.get("/api/session").json()["role"] == "employee"
+
+    sign_in(client, ADMIN_EMAIL)
     tools_response = client.get("/api/tools")
     assert tools_response.status_code == 200
     tools = tools_response.json()
