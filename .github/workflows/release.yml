@@ -31,6 +31,7 @@ jobs:
           $version = (Get-Content package.json | ConvertFrom-Json).version
           if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag must match package.json version' }
       - run: npm test
+      - run: npm run test:remote
       - run: npm run package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -49,6 +50,34 @@ jobs:
             release/*.blockmap
             release/latest.yml
           if-no-files-found: error
+
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start PostgreSQL
+        working-directory: web
+        run: |
+          password="$(openssl rand -hex 24)"
+          export POSTGRES_PASSWORD="$password"
+          echo "POSTGRES_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=postgresql://schwalbe:${password}@127.0.0.1:5432/schwalbe_toolkit" >> "$GITHUB_ENV"
+          docker compose up -d --wait
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r web/requirements.txt
+      - run: npm --prefix web ci
+      - name: Test the tool hub API and build the site
+        working-directory: web
+        env:
+          TOOLKIT_WEB_ENV: production
+        run: npm test && npm run build
 
   release:
     if: startsWith(github.ref, 'refs/tags/')

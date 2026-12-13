@@ -87,7 +87,8 @@ test('hub search and available tools are clear', async () => {
   await expect(page.getByRole('heading', { name: 'No tools found' })).toBeVisible();
   await page.getByRole('button', { name: 'Clear search' }).click();
   await expect(page.getByRole('heading', { name: 'Pallet Label Printer' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open tool' })).toHaveCount(8);
+  await expect(page.getByRole('link', { name: 'Open tool' })).toHaveCount(9);
+  await expect(page.getByRole('heading', { name: 'Inventory Management' })).toBeVisible();
 });
 
 test('picker water reminders persist and clear when watered', async () => {

@@ -1,3 +1,7 @@
+import type { RemoteAccessState } from '../electron/remoteAccessConfig';
+import type { AdminView } from './admin';
+
+export type { RemoteAccessState };
 export type CounterSession = { sessionId: string; value: number };
 export type Operation = 'counter.open' | 'counter.increment' | 'counter.close' | 'pallet.prepare' | 'pallet.preview' | 'pallet.alignment';
 export interface ToolkitAPI {
@@ -6,6 +10,9 @@ export interface ToolkitAPI {
   connectPwa(action: 'status' | 'setTailscale' | 'setManualAddress' | 'setPhoneUseHttps' | 'setAllowInsecureHttp' | 'retryPhoneCertificate', data?: { enabled?: boolean; address?: string; usePhoneHttps?: boolean }): Promise<ConnectPwaState>;
   pickerWater(action: 'sync', data?: { pickers?: { id: string; name: string; intervalDays: number; lastWatered: string; wateringLog?: string[] }[] }): Promise<{ ok: boolean }>;
   updates(action: 'status' | 'check' | 'download' | 'install'): Promise<UpdateState>;
+  remoteAccess(action: 'status' | 'save' | 'setToken' | 'clearToken' | 'setDatabaseUrl' | 'setEnabled' | 'installCloudflared' | 'chooseCloudflared', data?: { publicOrigin?: string; teamDomain?: string; accessAud?: string; employeeDomain?: string; adminEmails?: string; accessTested?: boolean; token?: string; databaseUrl?: string; enabled?: boolean }): Promise<RemoteAccessState>;
+  admin(action: 'status' | 'bootstrap' | 'login' | 'logout' | 'service' | 'saveDatabase' | 'testDatabase' | 'backup' | 'restore' | 'schedule' | 'saveEmployee' | 'revokeEmployee' | 'reinstateEmployee' | 'revokeSession', data?: Record<string, unknown>): Promise<AdminView>;
+  onRemoteAccessState(callback: (state: RemoteAccessState) => void): () => void;
   onUpdateState(callback: (state: UpdateState) => void): () => void;
   previewPalletLabels(job: PalletPrintJob): Promise<PalletPreview>;
   printAlignmentTest(printerName: string): Promise<{ labelCount: number }>;
