@@ -21,6 +21,8 @@ If Python is not on PATH, set `$env:PYTHON_PATH` to its executable before runnin
 
 The tool hub is also a React website in `web/`. It keeps the desktop hub layout. A FastAPI service reads and writes PostgreSQL: tool names, descriptions, welcome copy, and the test notification. PostgreSQL runs in Docker.
 
+Inventory Management is one of those tools. Opening it shows the same screen as the desktop tool: connect to the inventory server, then scan, count, and review. The other tools still run in the desktop app.
+
 ```powershell
 cd web
 python -m venv .venv
