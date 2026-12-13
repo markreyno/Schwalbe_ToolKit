@@ -93,7 +93,7 @@ test('hub search and available tools are clear', async () => {
 
 test('picker water reminders persist and clear when watered', async () => {
   const page = await app.firstWindow();
-  await expect(page.locator('.sidebar').getByText('Picker water', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.nav-due-count')).toHaveCount(0);
   await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Picker Water Scheduler' }) }).getByRole('link').click();
   await page.getByLabel('Picker name').fill('Forklift A');
   await page.getByLabel('Water every (days)').fill('14');

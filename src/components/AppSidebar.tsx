@@ -3,6 +3,7 @@ import { Link, useRouterState } from '@tanstack/react-router';
 import { ChevronDown, Grid2X2, LayoutGrid, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { hubNavTools, shellNavItems, type Tool } from '../app/toolRegistry';
 import { useSidebar } from '../contexts/SidebarContext';
+import { duePickers, usePickers, useToday } from '../tools/pickerWater/store';
 import supersign from '../assets/schwalbe-supersign.png';
 import { SidebarFooter } from './SidebarFooter';
 
@@ -21,6 +22,7 @@ export function AppSidebar() {
   const hubListId = useId();
   const [hubOpen, setHubOpen] = useState(() => isHubPath(pathname));
   const navTools = hubNavTools();
+  const dueCount = duePickers(usePickers(), useToday()).length;
 
   useEffect(() => {
     if (isHubPath(pathname)) setHubOpen(true);
@@ -44,11 +46,12 @@ export function AppSidebar() {
           key={tool.id}
           to={tool.route!}
           className={`app-sidebar__rail-btn ${toolActive(pathname, tool) ? 'active' : ''}`}
-          title={tool.name}
+          title={tool.id === 'picker-water' && dueCount > 0 ? `${tool.name} (${dueCount} due)` : tool.name}
           aria-label={tool.name}
           aria-current={toolActive(pathname, tool) ? 'page' : undefined}
         >
           <tool.icon size={20} strokeWidth={1.75} />
+          {tool.id === 'picker-water' && dueCount > 0 ? <span className="app-sidebar__rail-badge">{dueCount}</span> : null}
         </Link>
       ))}
       {shellNavItems.map(item => (
@@ -125,6 +128,7 @@ export function AppSidebar() {
                     >
                       <tool.icon size={16} strokeWidth={1.75} />
                       <span>{tool.name}</span>
+                      {tool.id === 'picker-water' && dueCount > 0 ? <span className="nav-due-count">{dueCount}</span> : null}
                     </Link>
                   </li>
                 ))}

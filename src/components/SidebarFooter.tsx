@@ -48,7 +48,7 @@ export function SidebarFooter() {
         )}
       </div>
       {!collapsed && (
-        <p className="app-sidebar__footer-status" role="status">
+        <p className="app-sidebar__footer-status" aria-live="polite">
           <span className={`app-sidebar__footer-dot ${statusOk ? 'ok' : 'pending'}`} aria-hidden />
           {status}
         </p>
