@@ -28,6 +28,13 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [catalog, setCatalog] = useState<Product[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [pickerFamily, setPickerFamily] = useState("");
+  const [pickerType, setPickerType] = useState("");
+  const [listName, setListName] = useState("");
+  const [hideExpected, setHideExpected] = useState(true);
   const [review, setReview] = useState<CountList | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [reason, setReason] = useState("");
@@ -42,6 +49,24 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     setLists(await request<CountList[]>(session, "/api/count-lists?scope=all"));
   }
 
+  async function loadCatalog() {
+    const pageSize = 200;
+    const all: Product[] = [];
+    let offset = 0;
+    let total = Infinity;
+    while (offset < total) {
+      const result = await request<{ items: Product[]; total: number }>(
+        session,
+        `/api/products?limit=${pageSize}&offset=${offset}`,
+      );
+      all.push(...result.items);
+      total = result.total ?? all.length;
+      if (!result.items.length) break;
+      offset += result.items.length;
+    }
+    setCatalog(all);
+  }
+
   useEffect(() => {
     void run(async () => {
       if (section === "products") await refreshProducts("");
@@ -49,7 +74,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         const facets = await request<{ families: string[]; types: string[] }>(session, "/api/products/facets");
         setFamilies(facets.families);
         setTypes(facets.types);
-        await refreshLists();
+        await Promise.all([refreshLists(), loadCatalog()]);
       }
       if (section === "review") await refreshLists();
       if (section === "audit") setAudit((await request<{ items: AuditItem[] }>(session, "/api/audit?limit=100")).items);
@@ -95,23 +120,39 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     });
   }
 
-  function createList(event: FormEvent<HTMLFormElement>) {
+  function resetCreateForm() {
+    setListName("");
+    setHideExpected(true);
+    setPicked([]);
+    setPickerQuery("");
+    setPickerFamily("");
+    setPickerType("");
+  }
+
+  function createList(event: FormEvent) {
     event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    const parts = String(form.get("part_numbers") || "").split(/\r?\n/).map(part => part.trim()).filter(Boolean);
+    if (!picked.length) {
+      void run(async () => {
+        throw new Error("Select at least one product for the count list.");
+      });
+      return;
+    }
+    const parts = [...picked];
     void run(async () => {
-      await request(session, "/api/count-lists", { method: "POST", json: {
-        name: String(form.get("name") || ""),
-        hide_expected: form.get("hide_expected") === "on",
-        part_numbers: parts,
-        product_family: String(form.get("product_family") || ""),
-        product_type: String(form.get("product_type") || ""),
-      } });
-      formElement.reset();
+      await request(session, "/api/count-lists", {
+        method: "POST",
+        json: {
+          name: listName.trim(),
+          hide_expected: hideExpected,
+          part_numbers: parts,
+          product_family: "",
+          product_type: "",
+        },
+      });
+      resetCreateForm();
       await refreshLists();
       setCreateOpen(false);
-      setNotice("Draft count list created. Open it when the team should start.");
+      setNotice(`Draft count list created with ${parts.length} part${parts.length === 1 ? "" : "s"}. Open it when the team should start.`);
     });
   }
 
@@ -128,6 +169,37 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     if (!statusFilters.length) return lists;
     return lists.filter(list => statusFilters.includes(list.status));
   }, [lists, statusFilters]);
+
+  const pickerProducts = useMemo(() => {
+    const needle = pickerQuery.trim().toLowerCase();
+    return catalog.filter(product => {
+      if (pickerFamily && product.product_family !== pickerFamily) return false;
+      if (pickerType && product.product_type !== pickerType) return false;
+      if (!needle) return true;
+      return `${product.part_number} ${product.description} ${product.product_family} ${product.product_type}`
+        .toLowerCase()
+        .includes(needle);
+    });
+  }, [catalog, pickerQuery, pickerFamily, pickerType]);
+
+  const allVisiblePicked = pickerProducts.length > 0 && pickerProducts.every(product => picked.includes(product.part_number));
+
+  function togglePicked(part: string) {
+    setPicked(current => (current.includes(part) ? current.filter(item => item !== part) : [...current, part]));
+  }
+
+  function toggleVisibleSelection() {
+    if (allVisiblePicked) {
+      const visible = new Set(pickerProducts.map(product => product.part_number));
+      setPicked(current => current.filter(part => !visible.has(part)));
+      return;
+    }
+    setPicked(current => {
+      const next = new Set(current);
+      for (const product of pickerProducts) next.add(product.part_number);
+      return [...next];
+    });
+  }
 
   const listColumns = useMemo<ExplorerColumn<CountList>[]>(() => [
     {
@@ -254,14 +326,112 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       {createOpen && (
         <div className="inv-create">
           <h3>New count list</h3>
-          <p className="inv-muted">Pick part numbers, filter by family and type, or do both. The list keeps the description and expected quantity from the moment it is created.</p>
+          <p className="inv-muted">Select products from the catalog. The list keeps each part’s description and expected quantity from the moment it is created.</p>
           <form onSubmit={createList}>
-            <label>Name<input name="name" required/></label>
-            <label className="inv-check"><input type="checkbox" name="hide_expected" defaultChecked/> Hide expected quantities from counting teams</label>
-            <label>Part numbers, one per line<textarea name="part_numbers" rows={5}/></label>
-            <label>Product family<select name="product_family"><option value="">Any family</option>{families.map(family => <option key={family}>{family}</option>)}</select></label>
-            <label>Product type<select name="product_type"><option value="">Any type</option>{types.map(type => <option key={type}>{type}</option>)}</select></label>
-            <button className="inv-primary" type="submit" disabled={busy}>Create draft</button>
+            <label>Name<input value={listName} onChange={event => setListName(event.target.value)} required/></label>
+            <label className="inv-check">
+              <input type="checkbox" checked={hideExpected} onChange={event => setHideExpected(event.target.checked)}/>
+              Hide expected quantities from counting teams
+            </label>
+
+            <div className="inv-picker">
+              <div className="inv-picker__toolbar">
+                <label className="inv-picker__search">
+                  Search products
+                  <input
+                    value={pickerQuery}
+                    onChange={event => setPickerQuery(event.target.value)}
+                    placeholder="Part number or description"
+                  />
+                </label>
+                <label>
+                  Family
+                  <select value={pickerFamily} onChange={event => setPickerFamily(event.target.value)}>
+                    <option value="">Any family</option>
+                    {families.map(family => <option key={family} value={family}>{family}</option>)}
+                  </select>
+                </label>
+                <label>
+                  Type
+                  <select value={pickerType} onChange={event => setPickerType(event.target.value)}>
+                    <option value="">Any type</option>
+                    {types.map(type => <option key={type} value={type}>{type}</option>)}
+                  </select>
+                </label>
+              </div>
+
+              <div className="inv-picker__meta">
+                <span>
+                  {picked.length} selected · {pickerProducts.length} shown · {catalog.length} in catalog
+                </span>
+                <div className="inv-actions">
+                  <button type="button" className="inv-secondary" onClick={toggleVisibleSelection} disabled={!pickerProducts.length}>
+                    {allVisiblePicked ? "Clear shown" : "Select shown"}
+                  </button>
+                  <button type="button" className="inv-secondary" onClick={() => setPicked([])} disabled={!picked.length}>
+                    Clear selection
+                  </button>
+                </div>
+              </div>
+
+              <div className="inv-picker__table-wrap">
+                <table className="inv-picker__table">
+                  <thead>
+                    <tr>
+                      <th>
+                        <input
+                          type="checkbox"
+                          checked={allVisiblePicked}
+                          onChange={toggleVisibleSelection}
+                          aria-label="Select all shown products"
+                          disabled={!pickerProducts.length}
+                        />
+                      </th>
+                      <th>Part</th>
+                      <th>Description</th>
+                      <th>Family</th>
+                      <th>Type</th>
+                      <th>Expected</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pickerProducts.map(product => {
+                      const selected = picked.includes(product.part_number);
+                      return (
+                        <tr
+                          key={product.part_number}
+                          className={selected ? "is-selected" : undefined}
+                          onClick={() => togglePicked(product.part_number)}
+                        >
+                          <td onClick={event => event.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={() => togglePicked(product.part_number)}
+                              aria-label={`Select ${product.part_number}`}
+                            />
+                          </td>
+                          <td><strong>{product.part_number}</strong></td>
+                          <td>{product.description || "—"}</td>
+                          <td>{product.product_family || "—"}</td>
+                          <td>{product.product_type || "—"}</td>
+                          <td>{product.expected_qty ?? 0}</td>
+                        </tr>
+                      );
+                    })}
+                    {pickerProducts.length === 0 && (
+                      <tr>
+                        <td colSpan={6}>{catalog.length ? "No products match these filters." : "No products in the catalog yet. Import an AP+ report first."}</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <button className="inv-primary" type="submit" disabled={busy || !picked.length || !listName.trim()}>
+              Create draft{picked.length ? ` (${picked.length})` : ""}
+            </button>
           </form>
         </div>
       )}
