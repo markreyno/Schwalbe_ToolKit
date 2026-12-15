@@ -1,0 +1,210 @@
+import { FormEvent, useEffect, useState } from "react";
+import { downloadCount, request } from "./api";
+import { Banners, useAction } from "./feedback";
+import { formatWhen, placeLabel, type AuditItem, type CountList, type InventoryUser, type Product, type Session } from "./types";
+
+type Section = "products" | "lists" | "review" | "audit" | "people";
+
+export function OfficePanel({ session, section, onUnauthorized }: { session: Session; section: Section; onUnauthorized: () => void }) {
+  const { error, notice, setNotice, busy, run } = useAction(onUnauthorized);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [query, setQuery] = useState("");
+  const [families, setFamilies] = useState<string[]>([]);
+  const [types, setTypes] = useState<string[]>([]);
+  const [lists, setLists] = useState<CountList[]>([]);
+  const [review, setReview] = useState<CountList | null>(null);
+  const [checked, setChecked] = useState<string[]>([]);
+  const [reason, setReason] = useState("");
+  const [audit, setAudit] = useState<AuditItem[]>([]);
+  const [users, setUsers] = useState<InventoryUser[]>([]);
+
+  async function refreshProducts(search = query) {
+    const result = await request<{ items: Product[] }>(session, `/api/products?limit=100&q=${encodeURIComponent(search)}`);
+    setProducts(result.items);
+  }
+  async function refreshLists() {
+    setLists(await request<CountList[]>(session, "/api/count-lists?scope=all"));
+  }
+
+  useEffect(() => {
+    void run(async () => {
+      if (section === "products") await refreshProducts("");
+      if (section === "lists") {
+        const facets = await request<{ families: string[]; types: string[] }>(session, "/api/products/facets");
+        setFamilies(facets.families);
+        setTypes(facets.types);
+        await refreshLists();
+      }
+      if (section === "review") await refreshLists();
+      if (section === "audit") setAudit((await request<{ items: AuditItem[] }>(session, "/api/audit?limit=100")).items);
+      if (section === "people") setUsers(await request<InventoryUser[]>(session, "/api/users"));
+    });
+  }, [section, session]);
+
+  function search(event: FormEvent) {
+    event.preventDefault();
+    void run(async () => { await refreshProducts(); });
+  }
+
+  function saveProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    void run(async () => {
+      await request(session, "/api/products", { method: "POST", json: {
+        part_number: String(form.get("part_number") || ""),
+        description: String(form.get("description") || ""),
+        product_family: String(form.get("product_family") || ""),
+        product_type: String(form.get("product_type") || ""),
+        expected_qty: Number(form.get("expected_qty") || 0),
+      } });
+      formElement.reset();
+      await refreshProducts();
+      setNotice("Product saved.");
+    });
+  }
+
+  function importFile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const file = new FormData(formElement).get("file");
+    if (!(file instanceof File) || !file.name) return;
+    const body = new FormData();
+    body.append("file", file);
+    void run(async () => {
+      const result = await request<{ created: number; updated: number; unchanged: number; skipped: number }>(session, "/api/products/import", { method: "POST", body });
+      setNotice(`Import finished. ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged, ${result.skipped} skipped.`);
+      formElement.reset();
+      await refreshProducts();
+    });
+  }
+
+  function createList(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const parts = String(form.get("part_numbers") || "").split(/\r?\n/).map(part => part.trim()).filter(Boolean);
+    void run(async () => {
+      await request(session, "/api/count-lists", { method: "POST", json: {
+        name: String(form.get("name") || ""),
+        hide_expected: form.get("hide_expected") === "on",
+        part_numbers: parts,
+        product_family: String(form.get("product_family") || ""),
+        product_type: String(form.get("product_type") || ""),
+      } });
+      formElement.reset();
+      await refreshLists();
+      setNotice("Draft count list created. Open it when the team should start.");
+    });
+  }
+
+  function openList(id: string) {
+    void run(async () => {
+      await request(session, `/api/count-lists/${id}/open`, { method: "POST" });
+      await refreshLists();
+      setNotice("Count list is open for teams.");
+    });
+  }
+
+  function loadReview(id: string) {
+    void run(async () => {
+      setChecked([]);
+      setReview(id ? await request<CountList>(session, `/api/count-lists/${id}/progress`) : null);
+    });
+  }
+
+  function send(suffix: "/review" | "/approve", message: string) {
+    if (!review) return;
+    void run(async () => {
+      setReview(await request<CountList>(session, `/api/count-lists/${review.id}${suffix}`, { method: "POST" }));
+      await refreshLists();
+      setNotice(message);
+    });
+  }
+
+  function recount(event: FormEvent) {
+    event.preventDefault();
+    if (!review) return;
+    void run(async () => {
+      if (!checked.length) throw new Error("Check at least one part to recount.");
+      setReview(await request<CountList>(session, `/api/count-lists/${review.id}/recount`, { method: "POST", json: { part_numbers: checked, reason } }));
+      setChecked([]);
+      setReason("");
+      await refreshLists();
+      setNotice("Recount requested. Previous quantities for those parts were cleared.");
+    });
+  }
+
+  function createUser(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    void run(async () => {
+      await request(session, "/api/users", { method: "POST", json: {
+        username: String(form.get("username") || ""),
+        display_name: String(form.get("display_name") || ""),
+        password: String(form.get("password") || ""),
+        role: String(form.get("role") || "employee"),
+      } });
+      formElement.reset();
+      setUsers(await request<InventoryUser[]>(session, "/api/users"));
+      setNotice("Account created.");
+    });
+  }
+
+  function toggleUser(user: InventoryUser) {
+    void run(async () => {
+      await request(session, `/api/users/${user.id}`, { method: "PATCH", json: { active: !user.active } });
+      setUsers(await request<InventoryUser[]>(session, "/api/users"));
+      setNotice(user.active ? "Account deactivated." : "Account activated.");
+    });
+  }
+
+  return <div className="inv-stack">
+    <Banners error={error} notice={notice}/>
+    {section === "products" && <section className="inv-panel">
+      <h2>Product records</h2>
+      <form className="inv-scan" onSubmit={search}><label>Search<input value={query} onChange={event => setQuery(event.target.value)}/></label><button className="inv-secondary" type="submit" disabled={busy}>Search</button></form>
+      <div className="inv-table-wrap"><table><thead><tr><th>Part</th><th>Description</th><th>Family</th><th>Type</th><th>Expected</th></tr></thead><tbody>{products.map(product => <tr key={product.part_number}><td>{product.part_number}</td><td>{product.description}</td><td>{product.product_family}</td><td>{product.product_type}</td><td>{product.expected_qty}</td></tr>)}{products.length === 0 && <tr><td colSpan={5}>No products yet.</td></tr>}</tbody></table></div>
+      <h2>Add or update one part</h2>
+      <form onSubmit={saveProduct}><label>Part number<input name="part_number" required/></label><label>Description<input name="description"/></label><label>Product family<input name="product_family"/></label><label>Product type<input name="product_type"/></label><label>Expected quantity<input name="expected_qty" inputMode="numeric" defaultValue="0"/></label><button className="inv-primary" type="submit" disabled={busy}>Save product</button></form>
+      <h2>Import an AP+ report</h2>
+      <p className="inv-muted">Use the first sheet of an .xlsx file. The header row needs a part number column, plus description, product family, product type, and on-hand quantity when you have them.</p>
+      <form onSubmit={importFile}><label>Excel file<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required/></label><button className="inv-primary" type="submit" disabled={busy}>Import</button></form>
+    </section>}
+    {section === "lists" && <section className="inv-panel">
+      <h2>New count list</h2>
+      <p className="inv-muted">Pick part numbers, filter by family and type, or do both. The list keeps the description and expected quantity from the moment it is created.</p>
+      <form onSubmit={createList}>
+        <label>Name<input name="name" required/></label>
+        <label className="inv-check"><input type="checkbox" name="hide_expected" defaultChecked/> Hide expected quantities from counting teams</label>
+        <label>Part numbers, one per line<textarea name="part_numbers" rows={5}/></label>
+        <label>Product family<select name="product_family"><option value="">Any family</option>{families.map(family => <option key={family}>{family}</option>)}</select></label>
+        <label>Product type<select name="product_type"><option value="">Any type</option>{types.map(type => <option key={type}>{type}</option>)}</select></label>
+        <button className="inv-primary" type="submit" disabled={busy}>Create draft</button>
+      </form>
+      <h2>Existing lists</h2>
+      <div className="inv-table-wrap"><table><thead><tr><th>Name</th><th>Status</th><th>Progress</th><th>Expected</th><th></th></tr></thead><tbody>{lists.map(list => <tr key={list.id}><td>{list.name}</td><td>{list.status}</td><td>{list.counted_count} / {list.part_count}</td><td>{list.hide_expected ? "Hidden" : "Visible"}</td><td>{list.status === "draft" && <button type="button" className="inv-secondary" onClick={() => openList(list.id)}>Open</button>}</td></tr>)}</tbody></table></div>
+    </section>}
+    {section === "review" && <section className="inv-panel">
+      <h2>Counting progress</h2>
+      <label>Count list<select value={review?.id || ""} onChange={event => loadReview(event.target.value)}><option value="">Choose a list</option>{lists.map(list => <option key={list.id} value={list.id}>{list.name} · {list.status}</option>)}</select></label>
+      {review && <>
+        <div className="inv-kpis"><div><strong>{review.totals?.counted ?? 0}</strong><span>counted</span></div><div><strong>{review.totals?.uncounted ?? 0}</strong><span>still open</span></div><div><strong>{review.totals?.discrepancies ?? 0}</strong><span>discrepancies</span></div></div>
+        <div className="inv-table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Locations</th><th>Teams</th></tr></thead><tbody>{(review.items || []).map(item => <tr key={item.part_number}><td><input type="checkbox" checked={checked.includes(item.part_number)} onChange={event => setChecked(current => event.target.checked ? [...current, item.part_number] : current.filter(part => part !== item.part_number))} aria-label={`Recount ${item.part_number}`}/></td><td>{item.part_number}</td><td>{item.description}</td><td>{item.expected_qty}</td><td>{item.counted ? item.actual_qty : "—"}</td><td className={item.variance ? "inv-bad" : ""}>{item.counted ? item.variance : "—"}</td><td>{item.locations.map(placeLabel).join(", ")}</td><td>{item.teams.join(", ")}</td></tr>)}</tbody></table></div>
+        <form onSubmit={recount}><label>Reason for recount<input value={reason} onChange={event => setReason(event.target.value)} required/></label><button className="inv-secondary" type="submit" disabled={busy}>Request recount for checked parts</button></form>
+        <div className="inv-actions">
+          {review.status === "open" && <button type="button" className="inv-secondary" disabled={busy} onClick={() => send("/review", "Count list sent for review.")}>Send for review</button>}
+          {(review.status === "open" || review.status === "review") && <button type="button" className="inv-primary" disabled={busy} onClick={() => send("/approve", "Count approved.")}>Approve count</button>}
+          <button type="button" className="inv-secondary" disabled={busy} onClick={() => void run(async () => { await downloadCount(session, review.id); setNotice("Reconciled report downloaded."); })}>Export reconciled report</button>
+        </div>
+      </>}
+    </section>}
+    {section === "audit" && <section className="inv-panel"><h2>Audit history</h2><div className="inv-table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>What changed</th></tr></thead><tbody>{audit.map(item => <tr key={item.id}><td>{formatWhen(item.created_at)}</td><td>{item.actor_name}</td><td>{item.action}</td><td>{item.summary}</td></tr>)}</tbody></table></div></section>}
+    {section === "people" && <section className="inv-panel">
+      <h2>People</h2>
+      <form onSubmit={createUser}><label>Username<input name="username" required/></label><label>Display name<input name="display_name"/></label><label>Password<input name="password" type="password" required minLength={8}/></label><label>Role<select name="role" defaultValue="employee"><option value="employee">Employee</option><option value="admin">Administrator</option></select></label><button className="inv-primary" type="submit" disabled={busy}>Create account</button></form>
+      <div className="inv-table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>{users.map(user => <tr key={user.id}><td>{user.username}</td><td>{user.display_name}</td><td>{user.role}</td><td>{user.active ? "Active" : "Inactive"}</td><td>{user.id !== session.user.id && <button type="button" className="inv-secondary" onClick={() => toggleUser(user)}>{user.active ? "Deactivate" : "Activate"}</button>}</td></tr>)}</tbody></table></div>
+    </section>}
+  </div>;
+}

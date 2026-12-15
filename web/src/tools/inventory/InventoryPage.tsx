@@ -8,10 +8,33 @@ import { Banners, useAction } from './feedback';
 import { CountPanel } from './CountPanel';
 import { OfficePanel } from './OfficePanel';
 import { ScanPanel } from './ScanPanel';
-import type { InventoryUser, Session } from './types';
+import type { InventoryUser, Role, Session } from './types';
 import type { SessionProfile } from '../../types';
 
-type Tab = 'scan' | 'count' | 'products' | 'lists' | 'review' | 'audit' | 'people';
+type FloorTab = 'scan' | 'count';
+type OfficeTab = 'products' | 'lists' | 'review' | 'audit' | 'people';
+type Tab = FloorTab | OfficeTab;
+
+const OFFICE_TABS: [OfficeTab, string][] = [
+  ['products', 'Products'],
+  ['lists', 'Lists'],
+  ['review', 'Review'],
+  ['audit', 'Audit'],
+  ['people', 'People'],
+];
+
+const FLOOR_TABS: [FloorTab, string][] = [
+  ['scan', 'Scan'],
+  ['count', 'Count'],
+];
+
+function inventoryTabs(role: Role): [Tab, string][] {
+  return role === 'admin' ? OFFICE_TABS : FLOOR_TABS;
+}
+
+function defaultTab(role: Role): Tab {
+  return role === 'admin' ? 'products' : 'scan';
+}
 
 function displayName(email: string) {
   const local = email.split('@')[0] || email;
@@ -44,7 +67,7 @@ export function InventoryPage() {
   const hub = useQuery({ queryKey: ['session'], queryFn: () => api<SessionProfile>('/api/session'), retry: false });
   const [apiBase, setApiBase] = useState(loadApiBase);
   const [session, setSession] = useState<Session | null>(null);
-  const [tab, setTab] = useState<Tab>('scan');
+  const [tab, setTab] = useState<Tab>('products');
   const { error, notice, setNotice, busy, run } = useAction(() => {
     saveSession(null);
     setSession(null);
@@ -63,6 +86,7 @@ export function InventoryPage() {
         saveApiBase(next.apiBase);
         saveSession(next);
         setSession(next);
+        setTab(defaultTab(next.user.role));
         setNotice('');
       })
       .catch((err: unknown) => {
@@ -91,6 +115,7 @@ export function InventoryPage() {
       setApiBase(next.apiBase);
       saveSession(next);
       setSession(next);
+      setTab(defaultTab(next.user.role));
       setNotice('Connected with your website account.');
     });
   }
@@ -108,13 +133,8 @@ export function InventoryPage() {
     );
   }
 
-  const tabs: [Tab, string][] = [
-    ['scan', 'Scan'],
-    ['count', 'Count'],
-  ];
-  if (session?.user.role === 'admin') {
-    tabs.push(['products', 'Products'], ['lists', 'Lists'], ['review', 'Review'], ['audit', 'Audit'], ['people', 'People']);
-  }
+  const tabs = session ? inventoryTabs(session.user.role) : [];
+  const isAdmin = session?.user.role === 'admin';
 
   return (
     <>
@@ -132,16 +152,17 @@ export function InventoryPage() {
         <span className="badge green">Signed in</span>
       </header>
       <p className="subtitle">
-        Racks, open stock, AP+ imports, and team counts. You are already signed in as {displayName(hub.data.email)} — no
-        second inventory login.
+        {isAdmin
+          ? 'Import AP+ stock, manage products and count lists, and review team work. You are already signed in as '
+          : 'Scan locations and enter team counts. You are already signed in as '}
+        {displayName(hub.data.email)} — no second inventory login.
       </p>
       <Banners error={error} notice={notice} />
       {!session && (
         <section className="inv-panel inv-connect">
           <h2>Inventory server</h2>
           <p className="inv-muted">
-            Your website account is ready. Enter the inventory server address so scan and count can reach the shared
-            database.
+            Your website account is ready. Enter the inventory server address so this tool can reach the shared database.
           </p>
           <form onSubmit={saveServerAddress} className="inv-scan">
             <label>
@@ -158,7 +179,7 @@ export function InventoryPage() {
         <>
           <div className="inv-session">
             <span>
-              {session.user.display_name} · {session.user.role === 'admin' ? 'Administrator' : 'Employee'}
+              {session.user.display_name} · {isAdmin ? 'Administrator' : 'Employee'}
             </span>
             <span className="inv-muted">{session.apiBase}</span>
           </div>
@@ -176,10 +197,10 @@ export function InventoryPage() {
               </button>
             ))}
           </div>
-          {tab === 'scan' && <ScanPanel session={session} onUnauthorized={() => setSession(null)} />}
-          {tab === 'count' && <CountPanel session={session} onUnauthorized={() => setSession(null)} />}
-          {session.user.role === 'admin' && tab !== 'scan' && tab !== 'count' && (
-            <OfficePanel session={session} section={tab} onUnauthorized={() => setSession(null)} />
+          {!isAdmin && tab === 'scan' && <ScanPanel session={session} onUnauthorized={() => setSession(null)} />}
+          {!isAdmin && tab === 'count' && <CountPanel session={session} onUnauthorized={() => setSession(null)} />}
+          {isAdmin && (OFFICE_TABS.map(([id]) => id) as OfficeTab[]).includes(tab as OfficeTab) && (
+            <OfficePanel session={session} section={tab as OfficeTab} onUnauthorized={() => setSession(null)} />
           )}
         </>
       )}
