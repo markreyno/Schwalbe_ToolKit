@@ -266,23 +266,8 @@ test('alignment prints one diagnostic label without shipment inputs', async () =
   await expect(page.getByLabel('Total pallets')).toHaveValue('');
 });
 
-test('test notification demonstrates an overdue alert without changing schedules', async () => {
+test('tool hub does not offer a test notification control', async () => {
   const page = await app.firstWindow();
   await expect(page.getByRole('heading', { name: 'A place for every tool.' })).toBeVisible();
-  const before = await page.evaluate(() => localStorage.getItem('schwalbe-picker-water-v1'));
-  const testButton = page.getByRole('button', { name: 'Test notification', exact: true });
-  await testButton.click();
-  const demo = page.getByRole('alert');
-  await expect(demo).toContainText('DEMO NOTIFICATION');
-  await expect(demo).toContainText('1 picker needs water');
-  await expect(demo).toContainText('Watering overdue');
-  await testButton.click();
-  await expect(demo).toHaveCount(1);
-  await page.screenshot({ path: 'test-results/picker-test-notification.png' });
-  expect(await page.evaluate(() => localStorage.getItem('schwalbe-picker-water-v1'))).toBe(before);
-  await page.getByRole('button', { name: 'Dismiss test notification' }).click();
-  await expect(demo).toHaveCount(0);
-  await testButton.click();
-  await page.reload();
-  await expect(demo).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Test notification', exact: true })).toHaveCount(0);
 });
