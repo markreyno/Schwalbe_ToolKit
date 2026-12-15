@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Package } from 'lucide-react';
@@ -22,89 +22,81 @@ function displayName(email: string) {
     .join(' ') || email;
 }
 
-function hubUser(profile: SessionProfile): InventoryUser {
-  return {
-    id: profile.email,
-    username: profile.email,
-    display_name: displayName(profile.email),
-    role: profile.role,
-    active: true,
-  };
-}
-
-function safeBase(value: string) {
-  try {
-    return normalizeBase(value || loadApiBase());
-  } catch {
-    return loadApiBase();
-  }
+async function openHubInventorySession(apiBase: string, profile: SessionProfile): Promise<Session> {
+  const base = normalizeBase(apiBase);
+  await request({ apiBase: base }, '/api/health');
+  const result = await request<{ token: string; user: InventoryUser }>(
+    { apiBase: base },
+    '/api/auth/hub-session',
+    {
+      method: 'POST',
+      json: {
+        email: profile.email,
+        role: profile.role,
+        display_name: displayName(profile.email),
+      },
+    },
+  );
+  return { apiBase: base, token: result.token, user: result.user };
 }
 
 export function InventoryPage() {
   const hub = useQuery({ queryKey: ['session'], queryFn: () => api<SessionProfile>('/api/session'), retry: false });
   const [apiBase, setApiBase] = useState(loadApiBase);
-  const [serverReady, setServerReady] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
   const [tab, setTab] = useState<Tab>('scan');
   const { error, notice, setNotice, busy, run } = useAction(() => {
-    setServerReady(false);
+    saveSession(null);
+    setSession(null);
   });
 
-  const session = useMemo<Session | null>(() => {
-    if (!hub.data) return null;
-    return {
-      apiBase: safeBase(apiBase),
-      // Website hub session is the inventory identity — no second username/password.
-      token: `hub:${hub.data.email}`,
-      user: hubUser(hub.data),
-    };
-  }, [hub.data, apiBase]);
-
   useEffect(() => {
-    if (!session) {
+    if (!hub.data) {
       saveSession(null);
+      setSession(null);
       return;
     }
-    saveApiBase(session.apiBase);
-    saveSession(session);
-  }, [session]);
-
-  useEffect(() => {
-    if (!session) return;
     let cancelled = false;
-    void request<{ ok?: boolean }>({ apiBase: session.apiBase }, '/api/health')
-      .then(() => {
-        if (!cancelled) {
-          setServerReady(true);
-          setNotice('');
-        }
+    void openHubInventorySession(apiBase, hub.data)
+      .then(next => {
+        if (cancelled) return;
+        saveApiBase(next.apiBase);
+        saveSession(next);
+        setSession(next);
+        setNotice('');
       })
       .catch((err: unknown) => {
-        if (!cancelled) {
-          setServerReady(false);
-          if (err instanceof InventoryError && err.status === 0) {
-            setNotice('Inventory server is not reachable yet. You are still signed in with your website account.');
-          }
+        if (cancelled) return;
+        saveSession(null);
+        setSession(null);
+        if (err instanceof InventoryError && err.status === 0) {
+          setNotice('Inventory server is not reachable yet. You are still signed in with your website account.');
+        } else if (err instanceof InventoryError) {
+          setNotice(err.message);
+        } else {
+          setNotice('Could not open Inventory with your website session.');
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [session?.apiBase, setNotice]);
+  }, [hub.data, apiBase, setNotice]);
 
   function saveServerAddress(event: FormEvent) {
     event.preventDefault();
+    if (!hub.data) return;
     void run(async () => {
-      const base = normalizeBase(apiBase);
-      await request({ apiBase: base }, '/api/health');
-      saveApiBase(base);
-      setApiBase(base);
-      setServerReady(true);
-      setNotice('Connected to the inventory server.');
+      const next = await openHubInventorySession(apiBase, hub.data);
+      saveApiBase(next.apiBase);
+      setApiBase(next.apiBase);
+      saveSession(next);
+      setSession(next);
+      setNotice('Connected with your website account.');
     });
   }
 
   if (hub.isPending) return <p className="status-line" role="status">Checking sign-in…</p>;
-  if (!hub.data || !session) {
+  if (!hub.data) {
     return (
       <div className="error-panel" role="alert">
         <div>
@@ -116,8 +108,13 @@ export function InventoryPage() {
     );
   }
 
-  const tabs: [Tab, string][] = [['scan', 'Scan'], ['count', 'Count']];
-  if (session.user.role === 'admin') tabs.push(['products', 'Products'], ['lists', 'Lists'], ['review', 'Review'], ['audit', 'Audit'], ['people', 'People']);
+  const tabs: [Tab, string][] = [
+    ['scan', 'Scan'],
+    ['count', 'Count'],
+  ];
+  if (session?.user.role === 'admin') {
+    tabs.push(['products', 'Products'], ['lists', 'Lists'], ['review', 'Review'], ['audit', 'Audit'], ['people', 'People']);
+  }
 
   return (
     <>
@@ -135,14 +132,16 @@ export function InventoryPage() {
         <span className="badge green">Signed in</span>
       </header>
       <p className="subtitle">
-        Racks, open stock, AP+ imports, and team counts. You are already signed in as {session.user.display_name} — no second inventory login.
+        Racks, open stock, AP+ imports, and team counts. You are already signed in as {displayName(hub.data.email)} — no
+        second inventory login.
       </p>
       <Banners error={error} notice={notice} />
-      {!serverReady && (
+      {!session && (
         <section className="inv-panel inv-connect">
           <h2>Inventory server</h2>
           <p className="inv-muted">
-            Your website account is ready. Enter the inventory server address so scan and count can reach the shared database.
+            Your website account is ready. Enter the inventory server address so scan and count can reach the shared
+            database.
           </p>
           <form onSubmit={saveServerAddress} className="inv-scan">
             <label>
@@ -155,14 +154,14 @@ export function InventoryPage() {
           </form>
         </section>
       )}
-      <div className="inv-session">
-        <span>
-          {session.user.display_name} · {session.user.role === 'admin' ? 'Administrator' : 'Employee'}
-        </span>
-        <span className="inv-muted">{session.apiBase}</span>
-      </div>
-      {serverReady && (
+      {session && (
         <>
+          <div className="inv-session">
+            <span>
+              {session.user.display_name} · {session.user.role === 'admin' ? 'Administrator' : 'Employee'}
+            </span>
+            <span className="inv-muted">{session.apiBase}</span>
+          </div>
           <div className="inv-tabs" role="tablist" aria-label="Inventory sections">
             {tabs.map(([id, label]) => (
               <button
@@ -177,10 +176,10 @@ export function InventoryPage() {
               </button>
             ))}
           </div>
-          {tab === 'scan' && <ScanPanel session={session} onUnauthorized={() => setServerReady(false)} />}
-          {tab === 'count' && <CountPanel session={session} onUnauthorized={() => setServerReady(false)} />}
+          {tab === 'scan' && <ScanPanel session={session} onUnauthorized={() => setSession(null)} />}
+          {tab === 'count' && <CountPanel session={session} onUnauthorized={() => setSession(null)} />}
           {session.user.role === 'admin' && tab !== 'scan' && tab !== 'count' && (
-            <OfficePanel session={session} section={tab} onUnauthorized={() => setServerReady(false)} />
+            <OfficePanel session={session} section={tab} onUnauthorized={() => setSession(null)} />
           )}
         </>
       )}
