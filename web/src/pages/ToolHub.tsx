@@ -5,6 +5,7 @@ import { api } from '../api';
 import { ToolCard } from '../components/ToolCard';
 import supersign from '../assets/schwalbe-supersign.png';
 import type { Announcement, SessionProfile, Tool, Workspace } from '../types';
+import { isWebHubTool } from '../webTools';
 
 function BannerHeading({ text }: { text: string }) {
   const lines = text.split('\n');
@@ -64,8 +65,9 @@ export function ToolHub() {
   }
 
   const query = search.toLowerCase().trim();
-  const filtered = tools.data.filter(tool => `${tool.name} ${tool.description} ${tool.category}`.toLowerCase().includes(query));
-  const available = tools.data.filter(tool => tool.available).length;
+  const hubTools = tools.data.filter(tool => isWebHubTool(tool.id));
+  const filtered = hubTools.filter(tool => `${tool.name} ${tool.description} ${tool.category}`.toLowerCase().includes(query));
+  const available = hubTools.filter(tool => tool.available).length;
   const announcement = announcements.data?.[0];
   const copy = workspace.data;
 

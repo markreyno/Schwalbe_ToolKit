@@ -7,6 +7,7 @@ import { api } from '../api';
 import { useSidebar } from '../contexts/SidebarContext';
 import { toolIcon } from '../icons';
 import type { SessionProfile, Tool } from '../types';
+import { isWebHubTool } from '../webTools';
 import { SidebarFooter } from './SidebarFooter';
 
 function isHubPath(pathname: string) {
@@ -33,7 +34,9 @@ export function AppSidebar() {
     enabled: Boolean(session.data),
   });
   const administrator = session.data?.role === 'admin';
-  const navTools = (tools.data ?? []).filter(tool => tool.available).sort((a, b) => a.sortOrder - b.sortOrder);
+  const navTools = (tools.data ?? [])
+    .filter(tool => tool.available && isWebHubTool(tool.id))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
 
   useEffect(() => {
     if (isHubPath(pathname)) setHubOpen(true);

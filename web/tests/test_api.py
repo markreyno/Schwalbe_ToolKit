@@ -59,11 +59,11 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     employee_tools = client.get("/api/tools")
     assert employee_tools.status_code == 200
     employee_ids = [tool["id"] for tool in employee_tools.json()]
-    assert "freight-pictures" in employee_ids
-    assert "inventory" in employee_ids
-    assert "connect-pwa" not in employee_ids
+    assert employee_ids == ["library", "connect-pwa", "inventory"]
+    assert "freight-pictures" not in employee_ids
     assert "palletvision-collector" not in employee_ids
-    assert client.get("/api/tools/connect-pwa").status_code == 404
+    assert client.get("/api/tools/connect-pwa").status_code == 200
+    assert client.get("/api/tools/freight-pictures").status_code == 404
     assert client.get("/api/session").json()["role"] == "employee"
 
     sign_in(client, ADMIN_EMAIL)
@@ -73,25 +73,20 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     assert [tool["id"] for tool in tools] == [
         "library",
         "connect-pwa",
-        "freight-pictures",
-        "palletvision-collector",
-        "uline-raffle",
-        "counter",
-        "pallet-label-printer",
-        "picker-water",
         "inventory",
     ]
-    assert sum(tool["available"] for tool in tools) == 9
+    assert sum(tool["available"] for tool in tools) == 3
 
-    counter = client.get("/api/tools/counter")
-    assert counter.status_code == 200
-    assert counter.json()["name"] == "Counter"
+    inventory = client.get("/api/tools/inventory")
+    assert inventory.status_code == 200
+    assert inventory.json()["name"] == "Inventory Management"
+    assert client.get("/api/tools/counter").status_code == 404
     assert client.get("/api/tools/not-a-tool").status_code == 404
     assert client.get("/api/tools/counter%27%20or%201%3D1").status_code == 404
 
-    pallet = client.get("/api/tools", params={"q": "pallet"}).json()
-    assert any(tool["name"] == "Pallet Label Printer" for tool in pallet)
-    assert all(tool["name"] != "Counter" for tool in pallet)
+    library = client.get("/api/tools", params={"q": "library"}).json()
+    assert any(tool["name"] == "Library" for tool in library)
+    assert all(tool["name"] != "Counter" for tool in library)
     assert client.get("/api/tools", params={"q": "%"}).json() == []
     assert client.get("/api/tools", params={"q": "a" * 81}).status_code == 400
 

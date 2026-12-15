@@ -194,7 +194,8 @@ def tools(request: Request, q: str = "") -> list[dict]:
         rows = conn.execute(
             """select id, name, description, icon, category, available, sort_order, audience
                from tools
-               where (audience = 'employee' or %s = 'admin')
+               where web_visible = true
+                 and (audience = 'employee' or %s = 'admin')
                  and (%s = '' or lower(name || ' ' || description || ' ' || category) like %s escape '\\')
                order by sort_order""",
             (actor.role, query, pattern),
@@ -211,7 +212,9 @@ def tool(tool_id: str, request: Request) -> dict:
         row = conn.execute(
             """select id, name, description, icon, category, available, sort_order, audience
                from tools
-               where id = %s and (audience = 'employee' or %s = 'admin')""",
+               where id = %s
+                 and web_visible = true
+                 and (audience = 'employee' or %s = 'admin')""",
             (tool_id, actor.role),
         ).fetchone()
     if row is None:
