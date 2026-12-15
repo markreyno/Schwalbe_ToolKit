@@ -1,9 +1,22 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { downloadCount, request } from "./api";
+import { DataExplorer, type ExplorerColumn } from "./DataExplorer";
 import { Banners, useAction } from "./feedback";
 import { formatWhen, placeLabel, type AuditItem, type CountList, type InventoryUser, type Product, type Session } from "./types";
 
 type Section = "products" | "lists" | "review" | "audit" | "people";
+
+const LIST_STATUS_FILTERS = [
+  { id: "draft", label: "Draft" },
+  { id: "open", label: "Open" },
+  { id: "review", label: "In review" },
+  { id: "approved", label: "Approved" },
+];
+
+function statusLabel(status: string) {
+  if (status === "review") return "In review";
+  return status.charAt(0).toUpperCase() + status.slice(1);
+}
 
 export function OfficePanel({ session, section, onUnauthorized }: { session: Session; section: Section; onUnauthorized: () => void }) {
   const { error, notice, setNotice, busy, run } = useAction(onUnauthorized);
@@ -12,6 +25,9 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [families, setFamilies] = useState<string[]>([]);
   const [types, setTypes] = useState<string[]>([]);
   const [lists, setLists] = useState<CountList[]>([]);
+  const [selectedListId, setSelectedListId] = useState<string | null>(null);
+  const [statusFilters, setStatusFilters] = useState<string[]>([]);
+  const [createOpen, setCreateOpen] = useState(false);
   const [review, setReview] = useState<CountList | null>(null);
   const [checked, setChecked] = useState<string[]>([]);
   const [reason, setReason] = useState("");
@@ -94,6 +110,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       } });
       formElement.reset();
       await refreshLists();
+      setCreateOpen(false);
       setNotice("Draft count list created. Open it when the team should start.");
     });
   }
@@ -102,9 +119,60 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     void run(async () => {
       await request(session, `/api/count-lists/${id}/open`, { method: "POST" });
       await refreshLists();
+      setSelectedListId(id);
       setNotice("Count list is open for teams.");
     });
   }
+
+  const visibleLists = useMemo(() => {
+    if (!statusFilters.length) return lists;
+    return lists.filter(list => statusFilters.includes(list.status));
+  }, [lists, statusFilters]);
+
+  const listColumns = useMemo<ExplorerColumn<CountList>[]>(() => [
+    {
+      id: "name",
+      label: "Name",
+      sortValue: row => row.name,
+      render: row => <strong className="inv-explorer__name">{row.name}</strong>,
+    },
+    {
+      id: "status",
+      label: "Status",
+      sortValue: row => row.status,
+      render: row => <span className={`inv-status inv-status--${row.status}`}>{statusLabel(row.status)}</span>,
+    },
+    {
+      id: "progress",
+      label: "Progress",
+      sortValue: row => row.counted_count ?? 0,
+      render: row => {
+        const counted = row.counted_count ?? 0;
+        const total = row.part_count ?? 0;
+        const pct = total ? Math.round((counted / total) * 100) : 0;
+        return (
+          <div className="inv-progress">
+            <span>{counted} / {total}</span>
+            <span className="inv-progress__bar" aria-hidden>
+              <span style={{ width: `${pct}%` }} />
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      id: "parts",
+      label: "Parts",
+      sortValue: row => row.part_count ?? 0,
+      render: row => row.part_count ?? 0,
+    },
+    {
+      id: "expected",
+      label: "Expected qty",
+      sortValue: row => (row.hide_expected ? 0 : 1),
+      render: row => (row.hide_expected ? "Hidden" : "Visible"),
+    },
+  ], []);
 
   function loadReview(id: string) {
     void run(async () => {
@@ -173,18 +241,88 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       <form onSubmit={importFile}><label>Excel file<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required/></label><button className="inv-primary" type="submit" disabled={busy}>Import</button></form>
     </section>}
     {section === "lists" && <section className="inv-panel">
-      <h2>New count list</h2>
-      <p className="inv-muted">Pick part numbers, filter by family and type, or do both. The list keeps the description and expected quantity from the moment it is created.</p>
-      <form onSubmit={createList}>
-        <label>Name<input name="name" required/></label>
-        <label className="inv-check"><input type="checkbox" name="hide_expected" defaultChecked/> Hide expected quantities from counting teams</label>
-        <label>Part numbers, one per line<textarea name="part_numbers" rows={5}/></label>
-        <label>Product family<select name="product_family"><option value="">Any family</option>{families.map(family => <option key={family}>{family}</option>)}</select></label>
-        <label>Product type<select name="product_type"><option value="">Any type</option>{types.map(type => <option key={type}>{type}</option>)}</select></label>
-        <button className="inv-primary" type="submit" disabled={busy}>Create draft</button>
-      </form>
-      <h2>Existing lists</h2>
-      <div className="inv-table-wrap"><table><thead><tr><th>Name</th><th>Status</th><th>Progress</th><th>Expected</th><th></th></tr></thead><tbody>{lists.map(list => <tr key={list.id}><td>{list.name}</td><td>{list.status}</td><td>{list.counted_count} / {list.part_count}</td><td>{list.hide_expected ? "Hidden" : "Visible"}</td><td>{list.status === "draft" && <button type="button" className="inv-secondary" onClick={() => openList(list.id)}>Open</button>}</td></tr>)}</tbody></table></div>
+      <div className="inv-panel__head">
+        <div>
+          <h2>Count lists</h2>
+          <p className="inv-muted">Search, filter, and open a list to inspect status and actions.</p>
+        </div>
+        <button type="button" className="inv-primary" onClick={() => setCreateOpen(value => !value)}>
+          {createOpen ? "Hide create form" : "Create draft"}
+        </button>
+      </div>
+
+      {createOpen && (
+        <div className="inv-create">
+          <h3>New count list</h3>
+          <p className="inv-muted">Pick part numbers, filter by family and type, or do both. The list keeps the description and expected quantity from the moment it is created.</p>
+          <form onSubmit={createList}>
+            <label>Name<input name="name" required/></label>
+            <label className="inv-check"><input type="checkbox" name="hide_expected" defaultChecked/> Hide expected quantities from counting teams</label>
+            <label>Part numbers, one per line<textarea name="part_numbers" rows={5}/></label>
+            <label>Product family<select name="product_family"><option value="">Any family</option>{families.map(family => <option key={family}>{family}</option>)}</select></label>
+            <label>Product type<select name="product_type"><option value="">Any type</option>{types.map(type => <option key={type}>{type}</option>)}</select></label>
+            <button className="inv-primary" type="submit" disabled={busy}>Create draft</button>
+          </form>
+        </div>
+      )}
+
+      <DataExplorer
+        rows={visibleLists}
+        columns={listColumns}
+        rowId={row => row.id}
+        searchPlaceholder="Filter lists by name or status"
+        searchText={row => `${row.name} ${row.status} ${statusLabel(row.status)}`}
+        selectedId={selectedListId}
+        onSelect={row => setSelectedListId(row.id)}
+        detailTitle={row => row.name}
+        filterChips={LIST_STATUS_FILTERS}
+        activeFilters={statusFilters}
+        onToggleFilter={id => setStatusFilters(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])}
+        onClearFilters={() => setStatusFilters([])}
+        emptyMessage="No count lists match the current filters."
+        detailTabs={[
+          {
+            id: "details",
+            label: "Details",
+            render: row => (
+              <dl className="inv-detail-grid">
+                <div><dt>Status</dt><dd><span className={`inv-status inv-status--${row.status}`}>{statusLabel(row.status)}</span></dd></div>
+                <div><dt>Parts</dt><dd>{row.part_count ?? 0}</dd></div>
+                <div><dt>Counted</dt><dd>{row.counted_count ?? 0}</dd></div>
+                <div><dt>Expected quantities</dt><dd>{row.hide_expected ? "Hidden from teams" : "Visible to teams"}</dd></div>
+                <div><dt>List id</dt><dd className="inv-mono">{row.id}</dd></div>
+              </dl>
+            ),
+          },
+          {
+            id: "actions",
+            label: "Actions",
+            render: row => (
+              <div className="inv-actions">
+                {row.status === "draft" && (
+                  <button type="button" className="inv-primary" disabled={busy} onClick={() => openList(row.id)}>
+                    Open for counting
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="inv-secondary"
+                  disabled={busy}
+                  onClick={() => void run(async () => {
+                    await downloadCount(session, row.id);
+                    setNotice("Reconciled report downloaded.");
+                  })}
+                >
+                  Export report
+                </button>
+                {row.status === "draft" ? null : (
+                  <p className="inv-muted">Use Review to send for approval, request recounts, or approve this list.</p>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
     </section>}
     {section === "review" && <section className="inv-panel">
       <h2>Counting progress</h2>
