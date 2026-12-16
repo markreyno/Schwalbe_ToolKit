@@ -27,6 +27,7 @@ TYPE_HEADERS = {"product type", "type", "prod type", "item type"}
 QTY_HEADERS = {
     "on hand", "onhand", "on-hand", "qty on hand", "quantity on hand", "qoh",
     "quantity", "qty", "expected qty", "expected quantity", "on hand qty", "qty oh",
+    "ap+", "ap+ qty", "ap+ quantity", "ap plus",
 }
 
 
@@ -275,6 +276,7 @@ def summarize_parts(items, entries, locations_by_id, sessions_by_id):
             "actual_qty": actual,
             "variance": variance,
             "counted": is_counted,
+            "locked": bool(item.locked),
             "locations": locations,
             "teams": teams,
         })

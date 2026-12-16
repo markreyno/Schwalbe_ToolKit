@@ -5,7 +5,7 @@ from uuid import uuid4
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from inventory.domain import (
@@ -87,6 +87,53 @@ def authenticate(db, username, password, settings):
     user = db.scalar(select(User).where(func.lower(User.username) == cleaned))
     if user is None or not user.active or not verify_password(password or "", user.password_hash):
         raise ApiError(401, "Username or password is incorrect.")
+    return user
+
+
+def ensure_hub_user(db, email, role, settings, display_name=""):
+    """Link a website hub account to an inventory user (dev / local hub SSO)."""
+    if role not in {"admin", "employee"}:
+        raise ApiError(422, "Role must be administrator or employee.")
+    if not isinstance(email, str) or "@" not in email or len(email) > 254:
+        raise ApiError(422, "Enter a valid email address.")
+    local = email.split("@", 1)[0].strip().lower()
+    username = "".join(ch for ch in local if ch.isalnum() or ch in "._-")
+    if len(username) < 3:
+        username = (username + "user")[:40]
+    username = username[:40]
+    user = db.scalar(select(User).where(func.lower(User.username) == username))
+    if user is not None:
+        if not user.active:
+            raise ApiError(403, "This inventory account is inactive.")
+        return user
+    display = clean_text(display_name, "a display name", 80) or username
+    user = User(
+        id=str(uuid4()),
+        username=username,
+        display_name=display,
+        password_hash=hash_password(str(uuid4()) + settings.secret, settings.iterations),
+        role=role,
+        active=True,
+        created_at=now(),
+    )
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        user = db.scalar(select(User).where(func.lower(User.username) == username))
+        if user is None or not user.active:
+            raise ApiError(409, "Could not link that website account.")
+        return user
+    record_audit(
+        db,
+        user,
+        "user.hub_link",
+        "user",
+        user.id,
+        "Linked website account {} as {}.".format(email, role),
+        after=user_payload(user),
+    )
     return user
 
 
@@ -541,10 +588,12 @@ def _visible_item(item, show_expected):
         "actual_qty": item["actual_qty"],
         "locations": item["locations"],
         "teams": item["teams"],
+        "locked": bool(item.get("locked")),
     }
     if show_expected:
         payload["expected_qty"] = item["expected_qty"]
         payload["variance"] = item["variance"]
+        payload["can_lock"] = bool(item["counted"] and item["actual_qty"] == item["expected_qty"] and not item.get("locked"))
     return payload
 
 
@@ -697,6 +746,160 @@ def create_count_list(db, actor, name, hide_expected, part_numbers, family, prod
     return progress_payload(db, actor, count_list)
 
 
+def _clear_item_lock(item):
+    item.locked = False
+    item.locked_at = None
+    item.locked_by = None
+
+
+def _list_item(db, count_list, part_number):
+    part = clean_part(part_number)
+    item = db.scalar(select(CountListItem).where(
+        CountListItem.count_list_id == count_list.id,
+        func.lower(CountListItem.part_number) == part.casefold(),
+    ))
+    if item is None:
+        raise ApiError(404, "{} is not on this count list.".format(part))
+    return item
+
+
+def _expected_qty(value):
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0 or value > 10_000_000:
+        raise ApiError(422, "Expected quantity must be a whole number from 0 to 10000000.")
+    return value
+
+
+def _summarized_part(db, count_list, part_number):
+    items, entries, locations, sessions = _load_count_context(db, count_list)
+    summarized, _totals = summarize_parts(items, entries, locations, sessions)
+    for row in summarized:
+        if row["part_number"] == part_number:
+            return row
+    raise ApiError(404, "{} is not on this count list.".format(part_number))
+
+
+def lock_count_item(db, actor, list_id, part_number):
+    count_list = _lock_list(db, list_id)
+    _employee_can_read(actor, count_list)
+    if actor.role != "admin" and count_list.hide_expected:
+        raise ApiError(403, "Expected quantities are hidden on this list, so a SKU cannot be locked from the count screen.")
+    if count_list.status not in {"open", "review"}:
+        raise ApiError(400, "Open the count list before locking a SKU.")
+    item = _list_item(db, count_list, part_number)
+    if item.locked:
+        return progress_payload(db, actor, count_list)
+    row = _summarized_part(db, count_list, item.part_number)
+    if not row["counted"]:
+        raise ApiError(400, "Count {} before locking it.".format(item.part_number))
+    if row["actual_qty"] != item.expected_qty:
+        raise ApiError(400, "Lock {} only when the counted quantity matches the expected quantity.".format(item.part_number))
+    item.locked = True
+    item.locked_at = now()
+    item.locked_by = actor.id
+    record_audit(db, actor, "count_list.lock", "count_list", count_list.id, "Locked {} on {} at expected quantity {}.".format(item.part_number, count_list.name, item.expected_qty), after={"part_number": item.part_number, "expected_qty": item.expected_qty, "actual_qty": row["actual_qty"]})
+    return progress_payload(db, actor, count_list)
+
+
+def unlock_count_item(db, actor, list_id, part_number):
+    count_list = _lock_list(db, list_id)
+    if count_list.status == "approved":
+        raise ApiError(400, "This count list is approved and cannot be changed.")
+    item = _list_item(db, count_list, part_number)
+    if item.locked:
+        _clear_item_lock(item)
+        record_audit(db, actor, "count_list.unlock", "count_list", count_list.id, "Unlocked {} on {}.".format(item.part_number, count_list.name))
+    return progress_payload(db, actor, count_list)
+
+
+def set_list_expected(db, actor, list_id, part_number, expected_qty):
+    count_list = _lock_list(db, list_id)
+    if count_list.status == "approved":
+        raise ApiError(400, "This count list is approved and its expected quantities cannot be changed.")
+    expected_qty = _expected_qty(expected_qty)
+    item = _list_item(db, count_list, part_number)
+    if item.locked:
+        raise ApiError(400, "{} is locked because the count already matched. Unlock it before changing the expected quantity.".format(item.part_number))
+    if item.expected_qty != expected_qty:
+        before = item.expected_qty
+        item.expected_qty = expected_qty
+        record_audit(db, actor, "count_list.expected", "count_list", count_list.id, "Updated expected quantity for {} on {}.".format(item.part_number, count_list.name), before={"expected_qty": before}, after={"expected_qty": expected_qty})
+    return progress_payload(db, actor, count_list)
+
+
+def import_list_expected(db, actor, list_id, content):
+    count_list = _lock_list(db, list_id)
+    if count_list.status == "approved":
+        raise ApiError(400, "This count list is approved and its expected quantities cannot be changed.")
+    if len(content) > 10 * 1024 * 1024:
+        raise ApiError(413, "The spreadsheet is larger than 10 MB.")
+    try:
+        workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
+    except Exception:
+        raise ApiError(400, "Upload an Excel .xlsx file exported from AP+.")
+    items = {item.part_number.casefold(): item for item in _items_for(db, count_list.id)}
+    updated = unchanged = skipped = skipped_locked = 0
+    errors = []
+    seen = set()
+    try:
+        sheet = workbook.worksheets[0]
+        rows = sheet.iter_rows(values_only=True)
+        header = None
+        mapping = None
+        for excel_row, row in enumerate(rows, start=1):
+            if header is None:
+                if row and any(cell not in (None, "") for cell in row):
+                    header = row
+                    mapping = map_headers(header)
+                continue
+            if row is None or all(cell in (None, "") for cell in row):
+                continue
+            try:
+                raw_part = row[mapping["part"]] if mapping["part"] < len(row) else None
+                if raw_part is None or str(raw_part).strip() == "":
+                    raise ApiError(422, "Part number is blank.")
+                part = clean_part(_excel_text(raw_part))
+                if "qty" not in mapping or mapping["qty"] >= len(row):
+                    raise ApiError(422, "The spreadsheet needs an AP+ quantity column.")
+                try:
+                    expected = parse_qty(row[mapping["qty"]], allow_blank=True)
+                except ValueError:
+                    raise ApiError(422, "On-hand quantity must be a whole number.")
+            except ApiError as exc:
+                skipped += 1
+                if len(errors) < 50:
+                    errors.append({"row": excel_row, "message": exc.detail})
+                continue
+            key = part.casefold()
+            if key in seen:
+                skipped += 1
+                if len(errors) < 50:
+                    errors.append({"row": excel_row, "message": "Duplicate part number {} in this file. The first row was kept.".format(part)})
+                continue
+            seen.add(key)
+            item = items.get(key)
+            if item is None:
+                skipped += 1
+                continue
+            if item.locked:
+                skipped_locked += 1
+                continue
+            next_qty = 0 if expected is None else expected
+            if item.expected_qty == next_qty:
+                unchanged += 1
+                continue
+            item.expected_qty = next_qty
+            updated += 1
+        if header is None:
+            raise ApiError(400, "The spreadsheet is empty.")
+    finally:
+        workbook.close()
+    summary = {"updated": updated, "unchanged": unchanged, "skipped": skipped, "skipped_locked": skipped_locked, "errors": errors}
+    record_audit(db, actor, "count_list.expected_import", "count_list", count_list.id, "Updated expected quantities on {} from an AP+ spreadsheet.".format(count_list.name), after=summary)
+    payload = progress_payload(db, actor, count_list)
+    payload["import"] = summary
+    return payload
+
+
 def open_count_list(db, actor, list_id):
     count_list = _lock_list(db, list_id)
     if count_list.status == "open":
@@ -707,6 +910,26 @@ def open_count_list(db, actor, list_id):
     count_list.opened_at = now()
     record_audit(db, actor, "count_list.open", "count_list", count_list.id, "Opened count list {}.".format(count_list.name))
     return progress_payload(db, actor, count_list)
+
+
+def delete_count_list(db, actor, list_id):
+    count_list = _lock_list(db, list_id)
+    name = count_list.name
+    status = count_list.status
+    parts = db.scalar(select(func.count()).select_from(CountListItem).where(CountListItem.count_list_id == list_id)) or 0
+    # Child rows first — count_entries reference count_sessions.
+    db.execute(delete(CountEntry).where(CountEntry.count_list_id == list_id))
+    db.execute(delete(CountSession).where(CountSession.count_list_id == list_id))
+    db.execute(delete(CountListItem).where(CountListItem.count_list_id == list_id))
+    db.execute(delete(RecountRequest).where(RecountRequest.count_list_id == list_id))
+    db.execute(delete(SubmissionReceipt).where(SubmissionReceipt.count_list_id == list_id))
+    db.delete(count_list)
+    record_audit(
+        db, actor, "count_list.delete", "count_list", list_id,
+        "Deleted count list {} (was {}, {} parts). This cannot be undone.".format(name, status, parts),
+        before={"name": name, "status": status, "parts": parts},
+    )
+    return {"ok": True, "id": list_id, "name": name}
 
 
 def review_count_list(db, actor, list_id):
@@ -747,6 +970,9 @@ def recount_count_list(db, actor, list_id, part_numbers, reason):
     entries = db.scalars(select(CountEntry).where(CountEntry.count_list_id == count_list.id, CountEntry.status == "submitted", CountEntry.part_number.in_(selected))).all()
     for entry in entries:
         entry.status = "voided"
+    for part in selected:
+        if items[part].locked:
+            _clear_item_lock(items[part])
     count_list.status = "open"
     recount = RecountRequest(
         id=str(uuid4()), count_list_id=count_list.id, part_numbers=dump_json(selected),
@@ -894,6 +1120,8 @@ def submit_entries(db, actor, list_id, team, first, second, idempotency, locatio
         )
         db.add(entry)
         created_entries.append(entry)
+        if items[line["part_number"]].locked:
+            _clear_item_lock(items[line["part_number"]])
     response = {
         "replayed": False,
         "count_list_id": count_list.id,
@@ -953,7 +1181,7 @@ def export_count(db, actor, list_id):
     summary.append(["Expected quantities hidden from counters", "Yes" if count_list.hide_expected else "No"])
     summary.append(["Generated", iso(now())])
     summary.append([])
-    headers = ["Part number", "Description", "Product family", "Product type", "Expected quantity", "Counted quantity", "Variance", "Locations", "Teams", "Line status"]
+    headers = ["Part number", "Description", "Product family", "Product type", "Expected quantity", "Counted quantity", "Variance", "Locations", "Teams", "Line status", "Locked"]
     summary.append(headers)
     for cell in summary[6]:
         cell.font = header_font
@@ -969,11 +1197,12 @@ def export_count(db, actor, list_id):
             item["variance"] if item["counted"] else None,
             location_text, ", ".join(item["teams"]),
             "Counted" if item["counted"] else "Not counted",
+            "Yes" if item.get("locked") else "No",
         ])
-    for index, width in enumerate([18, 36, 20, 20, 20, 20, 14, 40, 24, 16], start=1):
+    for index, width in enumerate([18, 36, 20, 20, 20, 20, 14, 40, 24, 16, 12], start=1):
         summary.column_dimensions[get_column_letter(index)].width = width
     summary.freeze_panes = "A7"
-    summary.auto_filter.ref = "A6:J{}".format(max(6, 6 + len(progress["items"])))
+    summary.auto_filter.ref = "A6:K{}".format(max(6, 6 + len(progress["items"])))
     detail = workbook.create_sheet("Count lines")
     detail_headers = ["Part number", "Location", "Area", "Kind", "Pallet", "Quantity", "Team", "Members", "Status", "Submitted"]
     detail.append(detail_headers)

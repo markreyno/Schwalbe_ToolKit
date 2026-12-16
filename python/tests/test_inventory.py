@@ -328,6 +328,63 @@ class InventoryApiTests(unittest.TestCase):
         progress = self.client.get("/api/count-lists/{}/progress".format(count_list["id"]), headers=self.auth(self.admin)).json()
         self.assertEqual(progress["items"][0]["actual_qty"], 12)
 
+    def test_lock_matching_sku_and_keep_it_when_expected_quantities_refresh(self):
+        self.add_product("T-100", qty=10)
+        self.add_product("T-200", description="Rear", qty=4)
+        employee = self.employee()
+        count_list = self.open_list(["T-100", "T-200"], hide=False)
+        rack = self.client.post("/api/locations/scan", headers=self.auth(employee), json={"barcode": "LOCK-RACK", "area": "WH1_BS"}).json()
+        submitted = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Lock team", "member_one": "Sam", "member_two": "Riley", "idempotency_key": "lock-match-1",
+            "location_barcode": rack["barcode"],
+            "lines": [
+                {"part_number": "T-100", "quantity": 10, "kind": "pallet", "pallet_key": "1"},
+                {"part_number": "T-200", "quantity": 3, "kind": "pallet", "pallet_key": "2"},
+            ],
+        })
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        mismatch = self.client.post("/api/count-lists/{}/lock".format(count_list["id"]), headers=self.auth(employee), json={"part_number": "T-200"})
+        self.assertEqual(mismatch.status_code, 400)
+        locked = self.client.post("/api/count-lists/{}/lock".format(count_list["id"]), headers=self.auth(employee), json={"part_number": "T-100"})
+        self.assertEqual(locked.status_code, 200, locked.text)
+        locked_item = next(item for item in locked.json()["items"] if item["part_number"] == "T-100")
+        self.assertTrue(locked_item["locked"])
+        self.assertFalse(locked_item["can_lock"])
+
+        blocked = self.client.post("/api/count-lists/{}/expected".format(count_list["id"]), headers=self.auth(self.admin), json={"part_number": "T-100", "expected_qty": 7})
+        self.assertEqual(blocked.status_code, 400)
+        manual = self.client.post("/api/count-lists/{}/expected".format(count_list["id"]), headers=self.auth(self.admin), json={"part_number": "T-200", "expected_qty": 3})
+        self.assertEqual(manual.status_code, 200, manual.text)
+        self.assertEqual(next(item for item in manual.json()["items"] if item["part_number"] == "T-200")["expected_qty"], 3)
+
+        workbook = workbook_bytes(["SKU", "AP+"], [["T-100", 2], ["T-200", 9]])
+        imported = self.client.post(
+            "/api/count-lists/{}/expected/import".format(count_list["id"]),
+            headers=self.auth(self.admin),
+            files={"file": ("ap-plus.xlsx", workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        self.assertEqual(imported.status_code, 200, imported.text)
+        self.assertEqual(imported.json()["import"]["skipped_locked"], 1)
+        self.assertEqual(imported.json()["import"]["updated"], 1)
+        items = {item["part_number"]: item for item in imported.json()["items"]}
+        self.assertEqual(items["T-100"]["expected_qty"], 10)
+        self.assertTrue(items["T-100"]["locked"])
+        self.assertEqual(items["T-200"]["expected_qty"], 9)
+
+        blind = self.open_list(["T-100"], hide=True, name="Blind lock")
+        blind_rack = self.client.post("/api/locations/scan", headers=self.auth(employee), json={"barcode": "BLIND-RACK", "area": "WH1_BS"}).json()
+        blind_submit = self.client.post("/api/count-lists/{}/entries".format(blind["id"]), headers=self.auth(employee), json={
+            "team_name": "Blind team", "member_one": "Sam", "member_two": "Riley", "idempotency_key": "blind-lock-1",
+            "location_barcode": blind_rack["barcode"],
+            "lines": [{"part_number": "T-100", "quantity": 10, "kind": "pallet", "pallet_key": "1"}],
+        })
+        self.assertEqual(blind_submit.status_code, 200, blind_submit.text)
+        hidden_lock = self.client.post("/api/count-lists/{}/lock".format(blind["id"]), headers=self.auth(employee), json={"part_number": "T-100"})
+        self.assertEqual(hidden_lock.status_code, 403)
+        admin_lock = self.client.post("/api/count-lists/{}/lock".format(blind["id"]), headers=self.auth(self.admin), json={"part_number": "T-100"})
+        self.assertEqual(admin_lock.status_code, 200, admin_lock.text)
+        self.assertTrue(admin_lock.json()["items"][0]["locked"])
+
 
 def load_tests(loader, standard_tests, pattern):
     suite = unittest.TestSuite()
