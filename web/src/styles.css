@@ -366,6 +366,10 @@ footer > span:last-child { display: flex; gap: 8px; align-items: center; font-we
 .inv-create h3 { margin: 0 0 6px; font-size: 16px; }
 .inv-product-form { display: grid; gap: 4px; max-width: 640px; }
 .inv-product-form input[readonly] { background: #f4f8fb; color: #425762; }
+.inv-list-actions { display: grid; gap: 12px; }
+.inv-delete-confirm { border: 1px solid #f0c2b8; background: #fff0ed; border-radius: 10px; padding: 14px; display: grid; gap: 10px; }
+.inv-delete-confirm__warn { margin: 0; color: #9c4631; font-size: 13px; line-height: 1.5; }
+.inv-delete-confirm label { margin: 0; }
 .inv-picker { display: grid; gap: 10px; margin: 14px 0; }
 .inv-picker__toolbar { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(140px, 0.8fr) minmax(140px, 0.8fr); gap: 10px; }
 .inv-picker__toolbar label { margin: 0; }

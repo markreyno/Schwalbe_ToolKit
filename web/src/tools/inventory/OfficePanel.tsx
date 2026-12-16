@@ -36,6 +36,8 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [deleteConfirmName, setDeleteConfirmName] = useState("");
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [pickerQuery, setPickerQuery] = useState("");
@@ -201,6 +203,27 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       await refreshLists();
       setSelectedListId(id);
       setNotice("Count list is open for teams.");
+    });
+  }
+
+  function cancelDeleteConfirm() {
+    setDeleteConfirmId(null);
+    setDeleteConfirmName("");
+  }
+
+  function deleteList(list: CountList) {
+    if (deleteConfirmId !== list.id || deleteConfirmName.trim() !== list.name) {
+      void run(async () => {
+        throw new Error("Type the exact list name to confirm permanent deletion.");
+      });
+      return;
+    }
+    void run(async () => {
+      await request(session, `/api/count-lists/${list.id}`, { method: "DELETE" });
+      cancelDeleteConfirm();
+      setSelectedListId(null);
+      await refreshLists();
+      setNotice(`Deleted “${list.name}”. This cannot be undone.`);
     });
   }
 
@@ -616,7 +639,10 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         searchPlaceholder="Filter lists by name or status"
         searchText={row => `${row.name} ${row.status} ${statusLabel(row.status)}`}
         selectedId={selectedListId}
-        onSelect={row => setSelectedListId(row.id)}
+        onSelect={row => {
+          setSelectedListId(row.id);
+          cancelDeleteConfirm();
+        }}
         detailTitle={row => row.name}
         filterChips={LIST_STATUS_FILTERS}
         activeFilters={statusFilters}
@@ -641,25 +667,69 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
             id: "actions",
             label: "Actions",
             render: row => (
-              <div className="inv-actions">
-                {row.status === "draft" && (
-                  <button type="button" className="inv-primary" disabled={busy} onClick={() => openList(row.id)}>
-                    Open for counting
+              <div className="inv-list-actions">
+                <div className="inv-actions">
+                  {row.status === "draft" && (
+                    <button type="button" className="inv-primary" disabled={busy} onClick={() => openList(row.id)}>
+                      Open for counting
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="inv-secondary"
+                    disabled={busy}
+                    onClick={() => void run(async () => {
+                      await downloadCount(session, row.id);
+                      setNotice("Reconciled report downloaded.");
+                    })}
+                  >
+                    Export report
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="inv-secondary"
-                  disabled={busy}
-                  onClick={() => void run(async () => {
-                    await downloadCount(session, row.id);
-                    setNotice("Reconciled report downloaded.");
-                  })}
-                >
-                  Export report
-                </button>
+                  {deleteConfirmId !== row.id && (
+                    <button
+                      type="button"
+                      className="inv-danger"
+                      disabled={busy}
+                      onClick={() => {
+                        setDeleteConfirmId(row.id);
+                        setDeleteConfirmName("");
+                      }}
+                    >
+                      Delete list
+                    </button>
+                  )}
+                </div>
                 {row.status === "draft" ? null : (
                   <p className="inv-muted">Use Review to send for approval, request recounts, or approve this list.</p>
+                )}
+                {deleteConfirmId === row.id && (
+                  <div className="inv-delete-confirm">
+                    <p className="inv-delete-confirm__warn">
+                      This permanently deletes <strong>{row.name}</strong> and all of its count data. It cannot be recovered.
+                    </p>
+                    <label>
+                      Type the list name to confirm
+                      <input
+                        value={deleteConfirmName}
+                        onChange={event => setDeleteConfirmName(event.target.value)}
+                        placeholder={row.name}
+                        autoComplete="off"
+                      />
+                    </label>
+                    <div className="inv-actions">
+                      <button
+                        type="button"
+                        className="inv-danger"
+                        disabled={busy || deleteConfirmName.trim() !== row.name}
+                        onClick={() => deleteList(row)}
+                      >
+                        Permanently delete
+                      </button>
+                      <button type="button" className="inv-secondary" disabled={busy} onClick={cancelDeleteConfirm}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             ),
