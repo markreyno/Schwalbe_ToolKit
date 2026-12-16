@@ -28,6 +28,9 @@ type DataExplorerProps<T> = {
   activeFilters?: string[];
   onToggleFilter?: (id: string) => void;
   onClearFilters?: () => void;
+  /** When false, omit the built-in detail pane (parent renders its own). */
+  showDetail?: boolean;
+  emptyDetailHint?: string;
 };
 
 export function DataExplorer<T>({
@@ -47,6 +50,8 @@ export function DataExplorer<T>({
   activeFilters = [],
   onToggleFilter,
   onClearFilters,
+  showDetail = true,
+  emptyDetailHint = 'Select a row to inspect details and actions.',
 }: DataExplorerProps<T>) {
   const [query, setQuery] = useState('');
   const [sortId, setSortId] = useState<string | null>(columns[0]?.id ?? null);
@@ -230,32 +235,34 @@ export function DataExplorer<T>({
         </table>
       </div>
 
-      {selected && activeDetail ? (
-        <section className="inv-explorer__detail" aria-label={detailTitle(selected)}>
-          <header className="inv-explorer__detail-head">
-            <h3>{detailTitle(selected)}</h3>
-          </header>
-          {detailTabs.length > 1 ? (
-            <div className="inv-explorer__detail-tabs" role="tablist" aria-label="Row details">
-              {detailTabs.map(tab => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeDetail.id === tab.id}
-                  className={activeDetail.id === tab.id ? 'is-active' : undefined}
-                  onClick={() => setDetailTab(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
-          <div className="inv-explorer__detail-body">{activeDetail.render(selected)}</div>
-        </section>
-      ) : (
-        <p className="inv-explorer__hint">Select a row to inspect details and actions.</p>
-      )}
+      {showDetail ? (
+        selected && activeDetail ? (
+          <section className="inv-explorer__detail" aria-label={detailTitle(selected)}>
+            <header className="inv-explorer__detail-head">
+              <h3>{detailTitle(selected)}</h3>
+            </header>
+            {detailTabs.length > 1 ? (
+              <div className="inv-explorer__detail-tabs" role="tablist" aria-label="Row details">
+                {detailTabs.map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDetail.id === tab.id}
+                    className={activeDetail.id === tab.id ? 'is-active' : undefined}
+                    onClick={() => setDetailTab(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div className="inv-explorer__detail-body">{activeDetail.render(selected)}</div>
+          </section>
+        ) : (
+          <p className="inv-explorer__hint">{emptyDetailHint}</p>
+        )
+      ) : null}
     </div>
   );
 }

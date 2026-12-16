@@ -21,7 +21,15 @@ function statusLabel(status: string) {
 export function OfficePanel({ session, section, onUnauthorized }: { session: Session; section: Section; onUnauthorized: () => void }) {
   const { error, notice, setNotice, busy, run } = useAction(onUnauthorized);
   const [products, setProducts] = useState<Product[]>([]);
-  const [query, setQuery] = useState("");
+  const [selectedPart, setSelectedPart] = useState<string | null>(null);
+  const [addingProduct, setAddingProduct] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [productFamilyFilters, setProductFamilyFilters] = useState<string[]>([]);
+  const [draftPart, setDraftPart] = useState("");
+  const [draftDescription, setDraftDescription] = useState("");
+  const [draftFamily, setDraftFamily] = useState("");
+  const [draftType, setDraftType] = useState("");
+  const [draftExpected, setDraftExpected] = useState("0");
   const [families, setFamilies] = useState<string[]>([]);
   const [types, setTypes] = useState<string[]>([]);
   const [lists, setLists] = useState<CountList[]>([]);
@@ -41,15 +49,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [audit, setAudit] = useState<AuditItem[]>([]);
   const [users, setUsers] = useState<InventoryUser[]>([]);
 
-  async function refreshProducts(search = query) {
-    const result = await request<{ items: Product[] }>(session, `/api/products?limit=100&q=${encodeURIComponent(search)}`);
-    setProducts(result.items);
-  }
-  async function refreshLists() {
-    setLists(await request<CountList[]>(session, "/api/count-lists?scope=all"));
-  }
-
-  async function loadCatalog() {
+  async function loadAllProducts() {
     const pageSize = 200;
     const all: Product[] = [];
     let offset = 0;
@@ -64,17 +64,48 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       if (!result.items.length) break;
       offset += result.items.length;
     }
+    setProducts(all);
     setCatalog(all);
+    return all;
+  }
+
+  async function refreshLists() {
+    setLists(await request<CountList[]>(session, "/api/count-lists?scope=all"));
+  }
+
+  async function loadFacets() {
+    const facets = await request<{ families: string[]; types: string[] }>(session, "/api/products/facets");
+    setFamilies(facets.families);
+    setTypes(facets.types);
+  }
+
+  function fillProductForm(product: Product | null) {
+    setDraftPart(product?.part_number || "");
+    setDraftDescription(product?.description || "");
+    setDraftFamily(product?.product_family || "");
+    setDraftType(product?.product_type || "");
+    setDraftExpected(String(product?.expected_qty ?? 0));
+  }
+
+  function selectProduct(product: Product) {
+    setAddingProduct(false);
+    setSelectedPart(product.part_number);
+    fillProductForm(product);
+  }
+
+  function startAddProduct() {
+    setSelectedPart(null);
+    setAddingProduct(true);
+    fillProductForm(null);
   }
 
   useEffect(() => {
     void run(async () => {
-      if (section === "products") await refreshProducts("");
+      if (section === "products") {
+        await Promise.all([loadFacets(), loadAllProducts()]);
+      }
       if (section === "lists") {
-        const facets = await request<{ families: string[]; types: string[] }>(session, "/api/products/facets");
-        setFamilies(facets.families);
-        setTypes(facets.types);
-        await Promise.all([refreshLists(), loadCatalog()]);
+        await Promise.all([loadFacets(), refreshLists(), loadAllProducts()]);
       }
       if (section === "review") await refreshLists();
       if (section === "audit") setAudit((await request<{ items: AuditItem[] }>(session, "/api/audit?limit=100")).items);
@@ -82,26 +113,32 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     });
   }, [section, session]);
 
-  function search(event: FormEvent) {
+  function saveProduct(event: FormEvent) {
     event.preventDefault();
-    void run(async () => { await refreshProducts(); });
-  }
-
-  function saveProduct(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
+    const part = draftPart.trim();
+    if (!part) {
+      void run(async () => {
+        throw new Error("Enter a part number.");
+      });
+      return;
+    }
     void run(async () => {
-      await request(session, "/api/products", { method: "POST", json: {
-        part_number: String(form.get("part_number") || ""),
-        description: String(form.get("description") || ""),
-        product_family: String(form.get("product_family") || ""),
-        product_type: String(form.get("product_type") || ""),
-        expected_qty: Number(form.get("expected_qty") || 0),
-      } });
-      formElement.reset();
-      await refreshProducts();
-      setNotice("Product saved.");
+      await request(session, "/api/products", {
+        method: "POST",
+        json: {
+          part_number: part,
+          description: draftDescription,
+          product_family: draftFamily,
+          product_type: draftType,
+          expected_qty: Number(draftExpected || 0),
+        },
+      });
+      const next = await loadAllProducts();
+      const saved = next.find(item => item.part_number === part) || null;
+      setAddingProduct(false);
+      setSelectedPart(part);
+      fillProductForm(saved);
+      setNotice(addingProduct ? "Product created." : "Product updated.");
     });
   }
 
@@ -116,7 +153,9 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       const result = await request<{ created: number; updated: number; unchanged: number; skipped: number }>(session, "/api/products/import", { method: "POST", body });
       setNotice(`Import finished. ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged, ${result.skipped} skipped.`);
       formElement.reset();
-      await refreshProducts();
+      setImportOpen(false);
+      await loadAllProducts();
+      await loadFacets();
     });
   }
 
@@ -200,6 +239,49 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       return [...next];
     });
   }
+
+  const familyFilterChips = useMemo(
+    () => families.map(family => ({ id: family, label: family })),
+    [families],
+  );
+
+  const visibleProducts = useMemo(() => {
+    if (!productFamilyFilters.length) return products;
+    return products.filter(product => productFamilyFilters.includes(product.product_family));
+  }, [products, productFamilyFilters]);
+
+  const productColumns = useMemo<ExplorerColumn<Product>[]>(() => [
+    {
+      id: "part",
+      label: "Part",
+      sortValue: row => row.part_number,
+      render: row => <strong className="inv-explorer__name">{row.part_number}</strong>,
+    },
+    {
+      id: "description",
+      label: "Description",
+      sortValue: row => row.description || "",
+      render: row => row.description || "—",
+    },
+    {
+      id: "family",
+      label: "Family",
+      sortValue: row => row.product_family || "",
+      render: row => row.product_family || "—",
+    },
+    {
+      id: "type",
+      label: "Type",
+      sortValue: row => row.product_type || "",
+      render: row => row.product_type || "—",
+    },
+    {
+      id: "expected",
+      label: "Expected",
+      sortValue: row => row.expected_qty ?? 0,
+      render: row => row.expected_qty ?? 0,
+    },
+  ], []);
 
   const listColumns = useMemo<ExplorerColumn<CountList>[]>(() => [
     {
@@ -303,14 +385,105 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   return <div className="inv-stack">
     <Banners error={error} notice={notice}/>
     {section === "products" && <section className="inv-panel">
-      <h2>Product records</h2>
-      <form className="inv-scan" onSubmit={search}><label>Search<input value={query} onChange={event => setQuery(event.target.value)}/></label><button className="inv-secondary" type="submit" disabled={busy}>Search</button></form>
-      <div className="inv-table-wrap"><table><thead><tr><th>Part</th><th>Description</th><th>Family</th><th>Type</th><th>Expected</th></tr></thead><tbody>{products.map(product => <tr key={product.part_number}><td>{product.part_number}</td><td>{product.description}</td><td>{product.product_family}</td><td>{product.product_type}</td><td>{product.expected_qty}</td></tr>)}{products.length === 0 && <tr><td colSpan={5}>No products yet.</td></tr>}</tbody></table></div>
-      <h2>Add or update one part</h2>
-      <form onSubmit={saveProduct}><label>Part number<input name="part_number" required/></label><label>Description<input name="description"/></label><label>Product family<input name="product_family"/></label><label>Product type<input name="product_type"/></label><label>Expected quantity<input name="expected_qty" inputMode="numeric" defaultValue="0"/></label><button className="inv-primary" type="submit" disabled={busy}>Save product</button></form>
-      <h2>Import an AP+ report</h2>
-      <p className="inv-muted">Use the first sheet of an .xlsx file. The header row needs a part number column, plus description, product family, product type, and on-hand quantity when you have them.</p>
-      <form onSubmit={importFile}><label>Excel file<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required/></label><button className="inv-primary" type="submit" disabled={busy}>Import</button></form>
+      <div className="inv-panel__head">
+        <div>
+          <h2>Product records</h2>
+          <p className="inv-muted">Search and select a product to update it, or add a new part below.</p>
+        </div>
+        <div className="inv-actions">
+          <button type="button" className="inv-secondary" onClick={() => setImportOpen(value => !value)}>
+            {importOpen ? "Hide import" : "Import AP+"}
+          </button>
+          <button type="button" className="inv-primary" onClick={startAddProduct}>
+            Add product
+          </button>
+        </div>
+      </div>
+
+      {importOpen && (
+        <div className="inv-create">
+          <h3>Import an AP+ report</h3>
+          <p className="inv-muted">Use the first sheet of an .xlsx file. The header row needs a part number column, plus description, product family, product type, and on-hand quantity when you have them.</p>
+          <form onSubmit={importFile}>
+            <label>Excel file<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required/></label>
+            <button className="inv-primary" type="submit" disabled={busy}>Import</button>
+          </form>
+        </div>
+      )}
+
+      <DataExplorer
+        rows={visibleProducts}
+        columns={productColumns}
+        rowId={row => row.part_number}
+        searchPlaceholder="Filter products by part, description, family, or type"
+        searchText={row => `${row.part_number} ${row.description} ${row.product_family} ${row.product_type}`}
+        selectedId={addingProduct ? null : selectedPart}
+        onSelect={selectProduct}
+        detailTitle={row => row.part_number}
+        filterChips={familyFilterChips}
+        activeFilters={productFamilyFilters}
+        onToggleFilter={id => setProductFamilyFilters(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])}
+        onClearFilters={() => setProductFamilyFilters([])}
+        emptyMessage="No products match the current filters."
+        showDetail={false}
+      />
+
+      {(selectedPart || addingProduct) ? (
+        <section className="inv-explorer__detail" aria-label={addingProduct ? "Add product" : `Update ${selectedPart}`}>
+          <header className="inv-explorer__detail-head">
+            <h3>{addingProduct ? "Add product" : "Update part"}</h3>
+            <p className="inv-muted">
+              {addingProduct
+                ? "Create a new product record."
+                : `Editing ${selectedPart}. Save to update description, family, type, and expected quantity.`}
+            </p>
+          </header>
+          <div className="inv-explorer__detail-body">
+            <form className="inv-product-form" onSubmit={saveProduct}>
+              <label>
+                Part number
+                <input
+                  value={draftPart}
+                  onChange={event => setDraftPart(event.target.value)}
+                  required
+                  readOnly={!addingProduct}
+                  aria-readonly={!addingProduct}
+                />
+              </label>
+              <label>
+                Description
+                <input value={draftDescription} onChange={event => setDraftDescription(event.target.value)}/>
+              </label>
+              <label>
+                Product family
+                <input value={draftFamily} onChange={event => setDraftFamily(event.target.value)} list="inv-product-families"/>
+              </label>
+              <label>
+                Product type
+                <input value={draftType} onChange={event => setDraftType(event.target.value)} list="inv-product-types"/>
+              </label>
+              <label>
+                Expected quantity
+                <input value={draftExpected} onChange={event => setDraftExpected(event.target.value)} inputMode="numeric"/>
+              </label>
+              <datalist id="inv-product-families">{families.map(family => <option key={family} value={family}/>)}</datalist>
+              <datalist id="inv-product-types">{types.map(type => <option key={type} value={type}/>)}</datalist>
+              <div className="inv-actions">
+                <button className="inv-primary" type="submit" disabled={busy}>
+                  {addingProduct ? "Create product" : "Save changes"}
+                </button>
+                {!addingProduct && (
+                  <button type="button" className="inv-secondary" onClick={startAddProduct}>
+                    Add another product
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </section>
+      ) : (
+        <p className="inv-explorer__hint">Select a product to update it, or choose Add product.</p>
+      )}
     </section>}
     {section === "lists" && <section className="inv-panel">
       <div className="inv-panel__head">
