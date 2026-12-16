@@ -46,6 +46,8 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [listName, setListName] = useState("");
   const [hideExpected, setHideExpected] = useState(true);
   const [review, setReview] = useState<CountList | null>(null);
+  const [listDetail, setListDetail] = useState<CountList | null>(null);
+  const [expectedDrafts, setExpectedDrafts] = useState<Record<string, string>>({});
   const [checked, setChecked] = useState<string[]>([]);
   const [reason, setReason] = useState("");
   const [audit, setAudit] = useState<AuditItem[]>([]);
@@ -197,12 +199,79 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     });
   }
 
+  function rememberList(detail: CountList) {
+    setListDetail(detail);
+    const drafts: Record<string, string> = {};
+    for (const item of detail.items || []) drafts[item.part_number] = String(item.expected_qty ?? 0);
+    setExpectedDrafts(drafts);
+  }
+
+  async function loadListDetail(id: string) {
+    rememberList(await request<CountList>(session, `/api/count-lists/${id}`));
+  }
+
   function openList(id: string) {
     void run(async () => {
       await request(session, `/api/count-lists/${id}/open`, { method: "POST" });
       await refreshLists();
       setSelectedListId(id);
+      await loadListDetail(id);
       setNotice("Count list is open for teams.");
+    });
+  }
+
+  function saveListExpected(listId: string, partNumber: string) {
+    const raw = expectedDrafts[partNumber] ?? "";
+    const expected = Number(raw);
+    if (!Number.isInteger(expected) || expected < 0) {
+      void run(async () => {
+        throw new Error("Expected quantity must be a whole number.");
+      });
+      return;
+    }
+    void run(async () => {
+      rememberList(await request<CountList>(session, `/api/count-lists/${listId}/expected`, {
+        method: "POST",
+        json: { part_number: partNumber, expected_qty: expected },
+      }));
+      setNotice(`Updated the AP+ expected quantity for ${partNumber}.`);
+    });
+  }
+
+  function importListExpected(listId: string, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const file = new FormData(formElement).get("file");
+    if (!(file instanceof File) || !file.name) return;
+    const body = new FormData();
+    body.append("file", file);
+    void run(async () => {
+      const result = await request<CountList & { import: { updated: number; unchanged: number; skipped: number; skipped_locked: number } }>(
+        session,
+        `/api/count-lists/${listId}/expected/import`,
+        { method: "POST", body },
+      );
+      rememberList(result);
+      formElement.reset();
+      setNotice(`List expected quantities updated. ${result.import.updated} changed, ${result.import.unchanged} unchanged, ${result.import.skipped_locked} locked ${result.import.skipped_locked === 1 ? "SKU" : "SKUs"} kept, ${result.import.skipped} skipped.`);
+    });
+  }
+
+  function lockListPart(listId: string, partNumber: string, fromReview = false) {
+    void run(async () => {
+      const next = await request<CountList>(session, `/api/count-lists/${listId}/lock`, { method: "POST", json: { part_number: partNumber } });
+      if (fromReview) setReview(next);
+      else rememberList(next);
+      setNotice(`${partNumber} is locked. Later AP+ updates will keep this confirmed quantity.`);
+    });
+  }
+
+  function unlockListPart(listId: string, partNumber: string, fromReview = false) {
+    void run(async () => {
+      const next = await request<CountList>(session, `/api/count-lists/${listId}/unlock`, { method: "POST", json: { part_number: partNumber } });
+      if (fromReview) setReview(next);
+      else rememberList(next);
+      setNotice(`${partNumber} is unlocked and can take a new AP+ expected quantity.`);
     });
   }
 
@@ -222,6 +291,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       await request(session, `/api/count-lists/${list.id}`, { method: "DELETE" });
       cancelDeleteConfirm();
       setSelectedListId(null);
+      setListDetail(null);
       await refreshLists();
       setNotice(`Deleted “${list.name}”. This cannot be undone.`);
     });
@@ -373,6 +443,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     void run(async () => {
       if (!checked.length) throw new Error("Check at least one part to recount.");
       setReview(await request<CountList>(session, `/api/count-lists/${review.id}/recount`, { method: "POST", json: { part_numbers: checked, reason } }));
+      if (listDetail?.id === review.id) await loadListDetail(review.id);
       setChecked([]);
       setReason("");
       await refreshLists();
@@ -512,7 +583,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       <div className="inv-panel__head">
         <div>
           <h2>Count lists</h2>
-          <p className="inv-muted">Search, filter, and open a list to inspect status and actions.</p>
+          <p className="inv-muted">Search, filter, and open a list to inspect status, AP+ expected quantities, and locked SKUs.</p>
         </div>
         <button type="button" className="inv-primary" onClick={() => setCreateOpen(value => !value)}>
           {createOpen ? "Hide create form" : "Create draft"}
@@ -522,7 +593,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       {createOpen && (
         <div className="inv-create">
           <h3>New count list</h3>
-          <p className="inv-muted">Select products from the catalog. The list keeps each part’s description and expected quantity from the moment it is created.</p>
+          <p className="inv-muted">Select products from the catalog. The list starts with each part’s current AP+ expected quantity. Leave expected quantities visible when the team should lock a SKU after the count matches.</p>
           <form onSubmit={createList}>
             <label>Name<input value={listName} onChange={event => setListName(event.target.value)} required/></label>
             <label className="inv-check">
@@ -642,6 +713,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         onSelect={row => {
           setSelectedListId(row.id);
           cancelDeleteConfirm();
+          void run(async () => { await loadListDetail(row.id); });
         }}
         detailTitle={row => row.name}
         filterChips={LIST_STATUS_FILTERS}
@@ -650,6 +722,54 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         onClearFilters={() => setStatusFilters([])}
         emptyMessage="No count lists match the current filters."
         detailTabs={[
+          {
+            id: "parts",
+            label: "AP+ quantities",
+            render: row => {
+              const detail = listDetail?.id === row.id ? listDetail : null;
+              const frozen = row.status === "approved";
+              if (!detail) return <p className="inv-muted">Loading this list’s parts…</p>;
+              return (
+                <div className="inv-list-expected">
+                  <p className="inv-muted">AP+ has no API for these numbers. Update unlocked SKUs from a new spreadsheet or by editing a quantity. A locked SKU already matched the count, so a later refresh leaves that expected quantity unchanged.</p>
+                  {!frozen && (
+                    <form onSubmit={event => importListExpected(row.id, event)}>
+                      <label>Update unlocked SKUs from an AP+ spreadsheet<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required/></label>
+                      <button className="inv-secondary" type="submit" disabled={busy}>Import AP+ quantities</button>
+                    </form>
+                  )}
+                  <div className="inv-table-wrap"><table>
+                    <thead><tr><th>Part</th><th>Description</th><th>Counted</th><th>Expected</th><th>Lock</th></tr></thead>
+                    <tbody>{(detail.items || []).map(item => (
+                      <tr key={item.part_number}>
+                        <td>{item.part_number}</td>
+                        <td>{item.description}</td>
+                        <td>{item.counted ? item.actual_qty : "Not counted"}</td>
+                        <td>
+                          {item.locked || frozen ? item.expected_qty : (
+                            <div className="inv-expected-edit">
+                              <input
+                                inputMode="numeric"
+                                value={expectedDrafts[item.part_number] ?? String(item.expected_qty ?? 0)}
+                                onChange={event => setExpectedDrafts(current => ({ ...current, [item.part_number]: event.target.value }))}
+                                aria-label={`Expected quantity for ${item.part_number}`}
+                              />
+                              <button type="button" className="inv-secondary" disabled={busy || String(item.expected_qty ?? 0) === (expectedDrafts[item.part_number] ?? "")} onClick={() => saveListExpected(row.id, item.part_number)}>Save</button>
+                            </div>
+                          )}
+                        </td>
+                        <td className="inv-row-actions">
+                          {item.locked ? <span className="inv-status inv-status--approved">Locked</span> : null}
+                          {item.can_lock && !frozen && <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockListPart(row.id, item.part_number)}>Lock SKU</button>}
+                          {item.locked && !frozen && <button type="button" className="inv-secondary" disabled={busy} onClick={() => unlockListPart(row.id, item.part_number)}>Unlock</button>}
+                        </td>
+                      </tr>
+                    ))}</tbody>
+                  </table></div>
+                </div>
+              );
+            },
+          },
           {
             id: "details",
             label: "Details",
@@ -742,7 +862,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       <label>Count list<select value={review?.id || ""} onChange={event => loadReview(event.target.value)}><option value="">Choose a list</option>{lists.map(list => <option key={list.id} value={list.id}>{list.name} · {list.status}</option>)}</select></label>
       {review && <>
         <div className="inv-kpis"><div><strong>{review.totals?.counted ?? 0}</strong><span>counted</span></div><div><strong>{review.totals?.uncounted ?? 0}</strong><span>still open</span></div><div><strong>{review.totals?.discrepancies ?? 0}</strong><span>discrepancies</span></div></div>
-        <div className="inv-table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Locations</th><th>Teams</th></tr></thead><tbody>{(review.items || []).map(item => <tr key={item.part_number}><td><input type="checkbox" checked={checked.includes(item.part_number)} onChange={event => setChecked(current => event.target.checked ? [...current, item.part_number] : current.filter(part => part !== item.part_number))} aria-label={`Recount ${item.part_number}`}/></td><td>{item.part_number}</td><td>{item.description}</td><td>{item.expected_qty}</td><td>{item.counted ? item.actual_qty : "—"}</td><td className={item.variance ? "inv-bad" : ""}>{item.counted ? item.variance : "—"}</td><td>{item.locations.map(placeLabel).join(", ")}</td><td>{item.teams.join(", ")}</td></tr>)}</tbody></table></div>
+        <div className="inv-table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Lock</th><th>Locations</th><th>Teams</th></tr></thead><tbody>{(review.items || []).map(item => <tr key={item.part_number}><td><input type="checkbox" checked={checked.includes(item.part_number)} onChange={event => setChecked(current => event.target.checked ? [...current, item.part_number] : current.filter(part => part !== item.part_number))} aria-label={`Recount ${item.part_number}`}/></td><td>{item.part_number}</td><td>{item.description}</td><td>{item.expected_qty}</td><td>{item.counted ? item.actual_qty : "—"}</td><td className={item.variance ? "inv-bad" : ""}>{item.counted ? item.variance : "—"}</td><td className="inv-row-actions">{item.locked ? <><span className="inv-status inv-status--approved">Locked</span>{review.status !== "approved" && <button type="button" className="inv-secondary" disabled={busy} onClick={() => unlockListPart(review.id, item.part_number, true)}>Unlock</button>}</> : item.can_lock && review.status !== "approved" ? <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockListPart(review.id, item.part_number, true)}>Lock SKU</button> : "—"}</td><td>{item.locations.map(placeLabel).join(", ")}</td><td>{item.teams.join(", ")}</td></tr>)}</tbody></table></div>
         <form onSubmit={recount}><label>Reason for recount<input value={reason} onChange={event => setReason(event.target.value)} required/></label><button className="inv-secondary" type="submit" disabled={busy}>Request recount for checked parts</button></form>
         <div className="inv-actions">
           {review.status === "open" && <button type="button" className="inv-secondary" disabled={busy} onClick={() => send("/review", "Count list sent for review.")}>Send for review</button>}

@@ -92,6 +92,14 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
     });
   }
 
+  function lockPart(partNumber: string) {
+    if (!active) return;
+    void run(async () => {
+      setActive(await request<CountList>(session, `/api/count-lists/${active.id}/lock`, { method: "POST", json: { part_number: partNumber } }));
+      setNotice(`${partNumber} is locked. Later AP+ updates will keep this confirmed quantity.`);
+    });
+  }
+
   if (!team) return <section className="inv-panel">
     <Banners error={error} notice={notice}/>
     <h2>Counting team</h2>
@@ -118,10 +126,10 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
     <section className="inv-panel">
       <button type="button" className="inv-link" onClick={() => { setActive(null); setLocation(null); }}>All open lists</button>
       <h2>{active.name}</h2>
-      <p className="inv-muted">{active.show_expected ? "Expected quantities are visible on this list." : "Expected quantities are hidden so the count stays unbiased."} {active.totals?.counted ?? 0} of {active.totals?.parts ?? 0} parts have a count.</p>
+      <p className="inv-muted">{active.show_expected ? "Expected quantities are visible on this list. Lock a SKU when the counted quantity matches the expected quantity. Locked SKUs keep that AP+ number if the list is updated later." : "Expected quantities are hidden so the count stays unbiased."} {active.totals?.counted ?? 0} of {active.totals?.parts ?? 0} parts have a count.</p>
       <div className="inv-table-wrap"><table>
         <thead><tr><th>Part</th><th>Description</th><th>Counted</th>{active.show_expected && <th>Expected</th>}<th></th></tr></thead>
-        <tbody>{(active.items || []).map(item => <tr key={item.part_number}><td>{item.part_number}</td><td>{item.description}</td><td>{item.counted ? item.actual_qty : "Not counted"}</td>{active.show_expected && <td>{item.expected_qty}</td>}<td>{!item.counted && <button type="button" className="inv-secondary" onClick={() => markMissing(item.part_number)}>Not found</button>}</td></tr>)}</tbody>
+        <tbody>{(active.items || []).map(item => <tr key={item.part_number}><td>{item.part_number}</td><td>{item.description}</td><td>{item.counted ? item.actual_qty : "Not counted"}</td>{active.show_expected && <td>{item.expected_qty}</td>}<td className="inv-row-actions">{item.locked ? <span className="inv-status inv-status--approved">Locked</span> : item.can_lock ? <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockPart(item.part_number)}>Lock SKU</button> : !item.counted ? <button type="button" className="inv-secondary" onClick={() => markMissing(item.part_number)}>Not found</button> : null}</td></tr>)}</tbody>
       </table></div>
       <div className="inv-areas" role="group" aria-label="Warehouse area">
         {AREAS.map(item => <button type="button" key={item.code} className={area === item.code ? "selected" : ""} aria-pressed={area === item.code} onClick={() => setArea(item.code)}>{item.label}<small>{item.hint}</small></button>)}
