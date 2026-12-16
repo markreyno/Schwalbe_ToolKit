@@ -37,7 +37,9 @@ Part numbers use letters, numbers, spaces, and `. _ + -`. The import updates mat
 
 Create a list by typing part numbers, by filtering product family and product type, or both. Each line stores the part number, description, and expected quantity from the moment the list is created.
 
-Leave **Hide expected quantities** checked when the counting team should not see the AP+ quantity. Administrators still see expected quantities, the counted quantity, and the variance.
+AP+ has no API that updates those list quantities. After the list exists, refresh unlocked SKUs from a new AP+ spreadsheet or by editing one expected quantity. A SKU that a counter locked because the scanned quantity matched stays at that confirmed expected quantity when the list is refreshed the next day.
+
+Leave **Hide expected quantities** checked when the counting team should not see the AP+ quantity. Administrators still see expected quantities, the counted quantity, and the variance. A team can lock a SKU only when expected quantities are visible and the counted quantity matches. Administrators can lock a matching SKU from the list or the review screen.
 
 Open the list when the team should start. Send it for review to stop new entries. Approve it only after every part has a count, including an explicit zero for parts that were not found. Export downloads a reconciled workbook with the summary and every count line.
 
@@ -50,6 +52,7 @@ Request a recount for the parts that need to be counted again. That clears their
 3. Scan a location. A new barcode is registered in the area you selected.
 4. Enter each pallet or loose quantity you physically see, then submit.
 5. Use **Not found** for a part that is not in the warehouse. Record that separately from a location count.
+6. When expected quantities are visible, lock a SKU after the counted quantity matches. A later spreadsheet or manual update will not change that locked expected quantity. A new count for that SKU, or a recount, clears the lock.
 
 The same pallet or shelf quantity cannot be submitted twice. A second device gets a clear message instead of a second count. If the network drops during a submit, the app retries that same submission once so a lost response cannot create a second quantity. Two devices can count different locations at the same time.
 

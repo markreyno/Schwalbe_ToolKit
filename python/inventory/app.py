@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response as StarletteResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import event, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
@@ -24,6 +24,13 @@ class LoginIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str
     password: str
+
+
+class HubSessionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str
+    role: Literal["admin", "employee"]
+    display_name: str = ""
 
 
 class UserIn(BaseModel):
@@ -112,6 +119,39 @@ class RecountIn(BaseModel):
     reason: str
 
 
+class ListPartIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    part_number: str
+
+
+class ListExpectedIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    part_number: str
+    expected_qty: int
+
+
+def _ensure_count_item_lock_columns(engine):
+    inspector = inspect(engine)
+    if "count_list_items" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("count_list_items")}
+    statements = []
+    if "locked" not in columns:
+        if engine.dialect.name == "sqlite":
+            statements.append("ALTER TABLE count_list_items ADD COLUMN locked BOOLEAN NOT NULL DEFAULT 0")
+        else:
+            statements.append("ALTER TABLE count_list_items ADD COLUMN locked BOOLEAN NOT NULL DEFAULT FALSE")
+    if "locked_at" not in columns:
+        statements.append("ALTER TABLE count_list_items ADD COLUMN locked_at TIMESTAMP WITH TIME ZONE")
+    if "locked_by" not in columns:
+        statements.append("ALTER TABLE count_list_items ADD COLUMN locked_by VARCHAR(36)")
+    if not statements:
+        return
+    with engine.begin() as connection:
+        for statement in statements:
+            connection.execute(text(statement))
+
+
 def _enable_sqlite_fk(engine):
     if engine.dialect.name != "sqlite":
         return
@@ -131,6 +171,7 @@ def create_app(settings, engine=None):
         engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
     _enable_sqlite_fk(engine)
     Base.metadata.create_all(engine)
+    _ensure_count_item_lock_columns(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False, future=True)
 
     def open_session():
@@ -214,6 +255,21 @@ def create_app(settings, engine=None):
     @app.post("/api/auth/login")
     def login(body: LoginIn, request: Request, db=Depends(get_db)):
         user = service.authenticate(db, body.username, body.password, request.app.state.settings)
+        token = make_token(user.id, request.app.state.settings.secret)
+        return {"token": token, "user": service.user_payload(user)}
+
+    @app.post("/api/auth/hub-session")
+    def hub_session(body: HubSessionIn, request: Request, db=Depends(get_db)):
+        if not request.app.state.settings.dev:
+            raise ApiError(403, "Website hub linking is only available in development mode.")
+        user = service.ensure_hub_user(
+            db,
+            body.email,
+            body.role,
+            request.app.state.settings,
+            body.display_name,
+        )
+        db.commit()
         token = make_token(user.id, request.app.state.settings.secret)
         return {"token": token, "user": service.user_payload(user)}
 
@@ -328,6 +384,10 @@ def create_app(settings, engine=None):
     def open_list(list_id: str, admin: User = Depends(admin_user), db=Depends(get_db)):
         return service.open_count_list(db, admin, list_id)
 
+    @app.delete("/api/count-lists/{list_id}")
+    def delete_list(list_id: str, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.delete_count_list(db, admin, list_id)
+
     @app.post("/api/count-lists/{list_id}/review")
     def review_list(list_id: str, admin: User = Depends(admin_user), db=Depends(get_db)):
         return service.review_count_list(db, admin, list_id)
@@ -339,6 +399,25 @@ def create_app(settings, engine=None):
     @app.post("/api/count-lists/{list_id}/approve")
     def approve_list(list_id: str, admin: User = Depends(admin_user), db=Depends(get_db)):
         return service.approve_count_list(db, admin, list_id)
+
+    @app.post("/api/count-lists/{list_id}/lock")
+    def lock_item(list_id: str, body: ListPartIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.lock_count_item(db, user, list_id, body.part_number)
+
+    @app.post("/api/count-lists/{list_id}/unlock")
+    def unlock_item(list_id: str, body: ListPartIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.unlock_count_item(db, admin, list_id, body.part_number)
+
+    @app.post("/api/count-lists/{list_id}/expected")
+    def set_expected(list_id: str, body: ListExpectedIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.set_list_expected(db, admin, list_id, body.part_number, body.expected_qty)
+
+    @app.post("/api/count-lists/{list_id}/expected/import")
+    async def import_expected(list_id: str, file: UploadFile, admin: User = Depends(admin_user), db=Depends(get_db)):
+        if file.filename and not file.filename.lower().endswith(".xlsx"):
+            raise ApiError(400, "Upload an Excel .xlsx file exported from AP+.")
+        content = await file.read(10 * 1024 * 1024 + 1)
+        return service.import_list_expected(db, admin, list_id, content)
 
     @app.post("/api/count-lists/{list_id}/entries")
     def entries(list_id: str, body: SubmitIn, user: User = Depends(current_user), db=Depends(get_db)):

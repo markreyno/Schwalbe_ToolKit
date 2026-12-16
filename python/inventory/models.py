@@ -84,6 +84,9 @@ class CountListItem(Base):
     product_family: Mapped[str] = mapped_column(String(120), default="")
     product_type: Mapped[str] = mapped_column(String(120), default="")
     expected_qty: Mapped[int] = mapped_column(Integer, default=0)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    locked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_by: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     __table_args__ = (UniqueConstraint("count_list_id", "part_number", name="uq_count_item_part"),)
 
 

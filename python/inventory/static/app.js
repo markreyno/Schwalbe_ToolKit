@@ -189,7 +189,10 @@ function countView() {
     return `<section class="panel"><h2>${esc(state.team.team_name)}</h2><p class="muted">${esc(state.team.member_one)} and ${esc(state.team.member_two)}. <button type="button" class="linkish" data-action="clear-team">Change team</button></p><h2>Open count lists</h2>${cards}</section>`;
   }
   const list = state.activeList;
-  const parts = (list.items || []).map((item) => `<tr><td>${esc(item.part_number)}</td><td>${esc(item.description)}</td><td>${item.counted ? esc(item.actual_qty) : "Not counted"}</td>${list.show_expected ? `<td>${esc(item.expected_qty)}</td>` : ""}<td>${item.counted ? "" : `<button type="button" class="secondary" data-action="missing" data-part="${esc(item.part_number)}">Not found</button>`}</td></tr>`).join("");
+  const parts = (list.items || []).map((item) => {
+    const action = item.locked ? "Locked" : item.can_lock ? `<button type="button" class="secondary" data-action="lock-part" data-part="${esc(item.part_number)}">Lock SKU</button>` : item.counted ? "" : `<button type="button" class="secondary" data-action="missing" data-part="${esc(item.part_number)}">Not found</button>`;
+    return `<tr><td>${esc(item.part_number)}</td><td>${esc(item.description)}</td><td>${item.counted ? esc(item.actual_qty) : "Not counted"}</td>${list.show_expected ? `<td>${esc(item.expected_qty)}</td>` : ""}<td>${action}</td></tr>`;
+  }).join("");
   const location = state.countLocation;
   const pallet = location && location.storage === "pallet";
   const rows = state.lines.map((line, index) => `<div class="line" data-line>
@@ -198,7 +201,7 @@ function countView() {
     <label>Quantity<input name="qty" inputmode="numeric" value="${esc(line.quantity)}"></label>
     <button type="button" class="danger" data-action="remove-line" data-index="${index}">Remove</button>
   </div>`).join("");
-  return `<section class="panel"><button type="button" class="linkish" data-action="clear-list">All open lists</button><h2>${esc(list.name)}</h2><p class="muted">${list.show_expected ? "Expected quantities are visible on this list." : "Expected quantities are hidden so the count stays unbiased."} ${esc(list.totals.counted)} of ${esc(list.totals.parts)} parts have a count.</p>
+  return `<section class="panel"><button type="button" class="linkish" data-action="clear-list">All open lists</button><h2>${esc(list.name)}</h2><p class="muted">${list.show_expected ? "Expected quantities are visible on this list. Lock a SKU when the counted quantity matches the expected quantity. Locked SKUs keep that AP+ number if the list is updated later." : "Expected quantities are hidden so the count stays unbiased."} ${esc(list.totals.counted)} of ${esc(list.totals.parts)} parts have a count.</p>
     <div class="table-wrap"><table><thead><tr><th>Part</th><th>Description</th><th>Counted</th>${list.show_expected ? "<th>Expected</th>" : ""}<th></th></tr></thead><tbody>${parts}</tbody></table></div>
     ${areaButtons(state.area)}
     <form data-form="count-scan" class="scan"><label>Location barcode<input name="barcode" autocomplete="off" data-autofocus required></label><button class="primary" type="submit">Scan location</button></form>
@@ -225,7 +228,7 @@ function listsView() {
   const familyOptions = state.families.map((family) => `<option>${esc(family)}</option>`).join("");
   const typeOptions = state.types.map((type) => `<option>${esc(type)}</option>`).join("");
   const existing = state.officeLists.map((list) => `<tr><td>${esc(list.name)}</td><td>${esc(list.status)}</td><td>${esc(list.counted_count)} / ${esc(list.part_count)}</td><td>${list.hide_expected ? "Hidden" : "Visible"}</td><td>${list.status === "draft" ? `<button type="button" class="secondary" data-action="open-list" data-id="${esc(list.id)}">Open</button>` : ""}</td></tr>`).join("");
-  return `<section class="panel"><h2>New count list</h2><p class="muted">Pick part numbers, filter by family and type, or do both. The list keeps the description and expected quantity from the moment it is created.</p>
+  return `<section class="panel"><h2>New count list</h2><p class="muted">Pick part numbers, filter by family and type, or do both. The list starts with the current AP+ expected quantity. Leave expected quantities visible when the team should lock a matching SKU.</p>
     <form data-form="count-list"><label>Name<input name="name" required></label><label class="check"><input type="checkbox" name="hide_expected" checked> Hide expected quantities from counting teams</label><label>Part numbers, one per line<textarea name="part_numbers" style="min-height:110px;width:100%;font:inherit;padding:10px;border:1px solid #bfcfd8;border-radius:8px"></textarea></label><label>Product family<select name="product_family"><option value="">Any family</option>${familyOptions}</select></label><label>Product type<select name="product_type"><option value="">Any type</option>${typeOptions}</select></label><button class="primary" type="submit">Create draft</button></form>
     <h2>Existing lists</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Status</th><th>Progress</th><th>Expected</th><th></th></tr></thead><tbody>${existing || `<tr><td colspan="5">No count lists yet.</td></tr>`}</tbody></table></div></section>`;
 }
@@ -236,9 +239,19 @@ function reviewView() {
   const review = state.review;
   let detail = "<p class=\"muted\">Choose a count list to see progress and discrepancies.</p>";
   if (review) {
-    const rows = (review.items || []).map((item) => `<tr><td><input type="checkbox" data-part-check value="${esc(item.part_number)}"></td><td>${esc(item.part_number)}</td><td>${esc(item.description)}</td><td>${esc(item.expected_qty)}</td><td>${item.counted ? esc(item.actual_qty) : "—"}</td><td class="${item.variance ? "bad" : ""}">${item.counted ? esc(item.variance) : "—"}</td><td>${esc((item.locations || []).map(placeLabel).join(", "))}</td><td>${esc((item.teams || []).join(", "))}</td></tr>`).join("");
+    const rows = (review.items || []).map((item) => {
+      const lock = item.locked
+        ? `Locked${review.status === "approved" ? "" : ` <button type="button" class="secondary" data-action="unlock-part" data-part="${esc(item.part_number)}">Unlock</button>`}`
+        : item.can_lock && review.status !== "approved"
+          ? `<button type="button" class="secondary" data-action="lock-review" data-part="${esc(item.part_number)}">Lock SKU</button>`
+          : "—";
+      return `<tr><td><input type="checkbox" data-part-check value="${esc(item.part_number)}"></td><td>${esc(item.part_number)}</td><td>${esc(item.description)}</td><td>${esc(item.expected_qty)}</td><td>${item.counted ? esc(item.actual_qty) : "—"}</td><td class="${item.variance ? "bad" : ""}">${item.counted ? esc(item.variance) : "—"}</td><td>${lock}</td><td>${esc((item.locations || []).map(placeLabel).join(", "))}</td><td>${esc((item.teams || []).join(", "))}</td></tr>`;
+    }).join("");
     detail = `<div class="kpis"><div class="kpi"><strong>${esc(review.totals.counted)}</strong>counted</div><div class="kpi"><strong>${esc(review.totals.uncounted)}</strong>still open</div><div class="kpi"><strong>${esc(review.totals.discrepancies || 0)}</strong>discrepancies</div></div>
-      <div class="table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Locations</th><th>Teams</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="muted">AP+ has no API for these numbers. Update unlocked SKUs from a new spreadsheet or by editing a quantity. Locked SKUs keep the confirmed expected quantity.</p>
+      ${review.status === "approved" ? "" : `<form data-form="list-expected-import"><label>Update unlocked SKUs from an AP+ spreadsheet<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label><button class="secondary" type="submit">Import AP+ quantities</button></form>`}
+      <div class="table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Lock</th><th>Locations</th><th>Teams</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ${review.status === "approved" ? "" : `<form data-form="list-expected"><label>Part number<input name="part_number" required></label><label>Expected quantity<input name="expected_qty" inputmode="numeric" required></label><button class="secondary" type="submit">Save expected quantity</button></form>`}
       <form data-form="recount"><label>Reason for recount<input name="reason" required></label><div class="actions"><button class="secondary" type="submit">Request recount for checked parts</button></div></form>
       <div class="actions">
         ${review.status === "open" ? `<button type="button" class="secondary" data-action="send-review" data-id="${esc(review.id)}">Send for review</button>` : ""}
@@ -275,6 +288,9 @@ function onClick(event) {
   if (action === "add-line") { captureLines(); state.lines.push({ part_number: ((state.activeList.items || [])[0] || {}).part_number || "", quantity: "", pallet_key: "" }); render(); return; }
   if (action === "remove-line") { captureLines(); state.lines.splice(Number(button.dataset.index), 1); if (!state.lines.length) state.lines.push({ part_number: "", quantity: "", pallet_key: "" }); render(); return; }
   if (action === "missing") return guard(() => markMissing(button.dataset.part));
+  if (action === "lock-part") return guard(() => lockPart(button.dataset.part, false));
+  if (action === "lock-review") return guard(() => lockPart(button.dataset.part, true));
+  if (action === "unlock-part") return guard(() => unlockPart(button.dataset.part));
   if (action === "delete-pallet") return guard(() => changeStock(() => api("/api/pallets/" + button.dataset.id, { method: "DELETE" })));
   if (action === "delete-loose") return guard(() => changeStock(() => api("/api/locations/" + state.location.id + "/loose?part_number=" + encodeURIComponent(button.dataset.part), { method: "DELETE" })));
   if (action === "open-list") return guard(() => openList(button.dataset.id));
@@ -303,6 +319,8 @@ function onSubmit(event) {
   if (name === "count-list") return guard(() => createList(data));
   if (name === "pick-review") return guard(() => loadReview(value(data, "list_id")));
   if (name === "recount") return guard(() => recount(value(data, "reason")));
+  if (name === "list-expected") return guard(() => saveListExpected(data));
+  if (name === "list-expected-import") return guard(() => importListExpected(form));
   if (name === "user") return guard(() => createUser(data));
 }
 
@@ -427,6 +445,37 @@ async function markMissing(part) {
   await postEntry(state.activeList.id, { ...state.team, idempotency_key: uuid(), lines: [{ part_number: part, quantity: 0, kind: "unfound" }] });
   state.activeList = await api("/api/count-lists/" + state.activeList.id);
   state.notice = part + " recorded as not found.";
+}
+
+async function lockPart(part, fromReview) {
+  const listId = fromReview ? state.review.id : state.activeList.id;
+  const next = await api("/api/count-lists/" + listId + "/lock", { method: "POST", json: { part_number: part } });
+  if (fromReview) state.review = next;
+  else state.activeList = next;
+  state.notice = part + " is locked. Later AP+ updates will keep this confirmed quantity.";
+}
+
+async function unlockPart(part) {
+  state.review = await api("/api/count-lists/" + state.review.id + "/unlock", { method: "POST", json: { part_number: part } });
+  state.notice = part + " is unlocked and can take a new AP+ expected quantity.";
+}
+
+async function saveListExpected(data) {
+  const part = value(data, "part_number");
+  state.review = await api("/api/count-lists/" + state.review.id + "/expected", { method: "POST", json: { part_number: part, expected_qty: whole(data, "expected_qty") } });
+  state.notice = "Updated the AP+ expected quantity for " + part + ".";
+}
+
+async function importListExpected(form) {
+  const file = new FormData(form).get("file");
+  if (!(file instanceof File) || !file.name) throw new Error("Choose an Excel file.");
+  const body = new FormData();
+  body.append("file", file);
+  const result = await api("/api/count-lists/" + state.review.id + "/expected/import", { method: "POST", body });
+  state.review = result;
+  const summary = result.import || {};
+  const lockedKept = summary.skipped_locked || 0;
+  state.notice = "List expected quantities updated. " + (summary.updated || 0) + " changed, " + (summary.unchanged || 0) + " unchanged, " + lockedKept + " locked " + (lockedKept === 1 ? "SKU" : "SKUs") + " kept, " + (summary.skipped || 0) + " skipped.";
 }
 
 async function loadProducts() {
