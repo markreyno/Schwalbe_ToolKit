@@ -339,6 +339,7 @@ footer > span:last-child { display: flex; gap: 8px; align-items: center; font-we
 .inv-primary { background: #080a0b; color: #fff; }
 .inv-secondary { background: #d4ebf8; color: #080a0b; }
 .inv-danger { background: #fff0ed; color: #9c4631; }
+.inv-primary:disabled, .inv-secondary:disabled, .inv-danger:disabled { opacity: 0.45; cursor: not-allowed; }
 .inv-link { background: transparent; border: 0; color: #080a0b; text-decoration: underline; padding: 0; font-weight: 650; }
 .inv-banner { border-radius: 10px; padding: 12px 14px; margin-top: 16px; font-size: 13px; }
 .inv-banner.error { background: #fff0ed; color: #9c4631; }
