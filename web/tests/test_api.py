@@ -91,6 +91,59 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     assert client.get("/api/tools", params={"q": "a" * 81}).status_code == 400
 
 
+def test_connect_pwa_requires_sign_in_and_reports_desktop_status(client: TestClient, monkeypatch):
+    client.cookies.clear()
+    locked = client.get("/api/connect-pwa")
+    assert locked.status_code == 401
+
+    account(ADMIN_EMAIL, "admin")
+    sign_in(client, ADMIN_EMAIL)
+
+    from api import connect_pwa
+    from api import main as api_main
+
+    monkeypatch.setattr(api_main, "fetch_hub", lambda action="status", data=None: {
+        **connect_pwa.UNAVAILABLE,
+        "desktopAvailable": True,
+        "running": True,
+        "port": 48734,
+        "error": "",
+        "qrUrl": "https://192.168.1.20:48734/install",
+        "addresses": ["https://192.168.1.20:48734"],
+        "reachability": {"freight": True, "palletvision": False},
+    })
+    live = client.get("/api/connect-pwa")
+    assert live.status_code == 200
+    payload = live.json()
+    assert payload["desktopAvailable"] is True
+    assert payload["running"] is True
+    assert payload["port"] == 48734
+    assert payload["qrUrl"].endswith("/install")
+    assert payload["reachability"]["freight"] is True
+
+    blocked = client.post(
+        "/api/connect-pwa",
+        headers={"origin": "https://evil.example"},
+        json={"action": "retryPhoneCertificate"},
+    )
+    assert blocked.status_code == 403
+
+    unknown = client.post(
+        "/api/connect-pwa",
+        headers={"sec-fetch-site": "same-origin"},
+        json={"action": "explode"},
+    )
+    assert unknown.status_code == 400
+
+    retried = client.post(
+        "/api/connect-pwa",
+        headers={"sec-fetch-site": "same-origin"},
+        json={"action": "retryPhoneCertificate"},
+    )
+    assert retried.status_code == 200
+    assert retried.json()["port"] == 48734
+
+
 def test_demo_notifications_are_stored_and_dismissed(client: TestClient):
     blocked = client.post(
         "/api/announcements",

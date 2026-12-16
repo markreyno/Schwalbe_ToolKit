@@ -13,6 +13,7 @@ from api.access import access_decision, remote_auth_enabled
 from api.admin import router as admin_router
 from api.admin import start_backup_scheduler
 from api.admin_auth import current_actor
+from api.connect_pwa import HubRequestError, fetch_hub
 from api.db import close_pool, connection, open_pool
 
 TOOL_ID = re.compile(r"^[a-z0-9-]{1,64}$")
@@ -21,6 +22,14 @@ DIST = os.path.join(os.path.dirname(__file__), "..", "dist")
 DIST = os.path.abspath(DIST)
 MAX_BODY = 1024
 ADMIN_BODY = 16384
+CONNECT_PWA_ACTIONS = {
+    "status",
+    "setTailscale",
+    "setManualAddress",
+    "setPhoneUseHttps",
+    "setAllowInsecureHttp",
+    "retryPhoneCertificate",
+}
 _backup_stop = threading.Event()
 CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 DEMO = {
@@ -220,6 +229,43 @@ def tool(tool_id: str, request: Request) -> dict:
     if row is None:
         raise HTTPException(404, "Tool was not found.")
     return tool_json(row)
+
+
+@app.get("/api/connect-pwa")
+def connect_pwa_status(request: Request) -> dict:
+    signed_in(request)
+    try:
+        return fetch_hub()
+    except HubRequestError as exc:
+        raise HTTPException(exc.status, exc.message) from None
+
+
+@app.post("/api/connect-pwa")
+async def connect_pwa_action(request: Request) -> dict:
+    signed_in(request)
+    if not allows_write(request):
+        raise HTTPException(403, "This action is only available from the workspace.")
+    if request.headers.get("content-length") in {None, "0"}:
+        body: object = {}
+    else:
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "Request body must be JSON.") from None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Request body must be JSON.")
+    action = body.get("action", "status")
+    data = body.get("data")
+    if action not in CONNECT_PWA_ACTIONS:
+        raise HTTPException(400, "Unsupported Connect PWA action.")
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise HTTPException(400, "Connect PWA action data must be an object.")
+    try:
+        return fetch_hub(str(action), data)
+    except HubRequestError as exc:
+        raise HTTPException(exc.status, exc.message) from None
 
 
 @app.get("/api/announcements")
