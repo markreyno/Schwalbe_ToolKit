@@ -1,4 +1,4 @@
-import { BookOpen, Camera, Forklift, Grid2X2, MessageCircle, Package, Printer, Shuffle, Smartphone, Tally5, Video, type LucideIcon } from 'lucide-react';
+import { BookOpen, Camera, Forklift, Grid2X2, Package, Printer, Shuffle, Smartphone, Tally5, Video, type LucideIcon } from 'lucide-react';
 
 const icons: Record<string, LucideIcon> = {
   BookOpen,
@@ -9,8 +9,7 @@ const icons: Record<string, LucideIcon> = {
   Tally5,
   Printer,
   Forklift,
-  Package,
-  MessageCircle
+  Package
 };
 
 export function toolIcon(name: string): LucideIcon {

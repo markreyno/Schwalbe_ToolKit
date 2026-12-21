@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BrowserRouter, Link, Outlet, Route, Routes } from 'react-router-dom';
 import { api } from './api';
+import { ChatDock } from './components/ChatDock';
 import { Shell } from './components/Shell';
 import { AdminPage } from './pages/AdminPage';
 import { LoginPage } from './pages/LoginPage';
@@ -38,6 +39,7 @@ export function App() {
           </Route>
         </Route>
       </Routes>
+      <ChatDock />
     </BrowserRouter>
   );
 }

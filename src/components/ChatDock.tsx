@@ -1,13 +1,13 @@
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
-import { Link } from '@tanstack/react-router';
-import { ArrowLeft, Send } from 'lucide-react';
-import mascot from '../../assets/chatbot-mascot.jpg';
+import { Send, X } from 'lucide-react';
+import mascot from '../assets/chatbot-mascot.jpg';
 
 export const CHATBOT_STATIC_REPLY = 'I am not a feature right now, please check back';
 
 type ChatMessage = { id: number; role: 'user' | 'bot'; text: string };
 
-export function ChatbotPage() {
+export function ChatDock() {
+  const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const nextId = useRef(1);
@@ -16,9 +16,11 @@ export function ChatbotPage() {
   const canSend = draft.trim().length > 0;
 
   useEffect(() => {
+    if (!open) return;
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;
-  }, [messages]);
+    inputRef.current?.focus();
+  }, [messages, open]);
 
   function send(event?: FormEvent) {
     event?.preventDefault();
@@ -38,26 +40,17 @@ export function ChatbotPage() {
     }
   }
 
-  return <>
-    <Link className="back-link" to="/"><ArrowLeft size={17}/> All tools</Link>
-    <header className="counter-heading">
-      <div className="tool-icon chatbot-heading-icon"><img src={mascot} alt=""/></div>
-      <div>
-        <p className="eyebrow">HELP</p>
-        <h1>Chatbot</h1>
-      </div>
-      <span className="badge">Placeholder</span>
-    </header>
-    <p className="subtitle">Type a message and send it. The chatbot answers every message the same way for now.</p>
-    <section className="chatbot-panel" aria-label="Chatbot conversation">
+  return <div className="chat-dock">
+    {open && <section className="chat-dock-panel" aria-label="Chatbot conversation">
       <div className="chatbot-header">
         <img className="chatbot-avatar" src={mascot} alt=""/>
         <div>
           <strong>Schwalbe Chatbot</strong>
           <p>Ask anything. Replies are a placeholder until the assistant is ready.</p>
         </div>
+        <button type="button" className="chat-dock-close" aria-label="Close chat" onClick={() => setOpen(false)}><X size={18}/></button>
       </div>
-      <div className="chatbot-log" ref={logRef} role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat messages">
+      <div className="chatbot-log" ref={logRef} role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation">
         {messages.length === 0 ? (
           <div className="chatbot-empty">
             <img src={mascot} alt=""/>
@@ -88,6 +81,10 @@ export function ChatbotPage() {
         />
         <button className="chatbot-send" type="submit" disabled={!canSend}><Send size={18}/> Send</button>
       </form>
-    </section>
-  </>;
+    </section>}
+    {!open && <button type="button" className="chat-dock-launcher" aria-expanded={false} aria-label="Open chat" onClick={() => setOpen(true)}>
+      <img src={mascot} alt=""/>
+      <span>Chat</span>
+    </button>}
+  </div>;
 }

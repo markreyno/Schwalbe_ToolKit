@@ -13,7 +13,7 @@ import { RafflePage } from '../tools/raffle/RafflePage';
 import { AppUpdates } from '../components/AppUpdates';
 import { PickerWaterPage } from '../tools/pickerWater/PickerWaterPage';
 import { InventoryPage } from '../tools/inventory/InventoryPage';
-import { ChatbotPage } from '../tools/chatbot/ChatbotPage';
+import { ChatDock } from '../components/ChatDock';
 import { duePickers, usePickers, useToday } from '../tools/pickerWater/store';
 import supersign from '../assets/schwalbe-supersign.png';
 function Shell() {
@@ -29,11 +29,10 @@ function Shell() {
     : pathname === '/tools/pallet' ? 'Pallet Label Printer'
     : pathname === '/tools/picker-water' ? 'Picker Water Scheduler'
     : pathname === '/tools/inventory' ? 'Inventory Management'
-    : pathname === '/tools/chatbot' ? 'Chatbot'
     : pathname === '/remote-access' ? 'Remote access'
     : pathname === '/administration' ? 'Administration'
     : 'Counter';
-  return <div className="app-shell"><aside className="sidebar"><Link to="/" className="brand" aria-label="Schwalbe ToolKit home"><img className="brand-logo" src={supersign} alt=""/><div>SCHWALBE<small>TOOLKIT</small></div></Link><div className="sidebar-section">WORKSPACE</div><Link to="/" className={`nav-item ${isHome ? 'selected' : ''}`}><Grid2X2 size={19}/> Tool hub <span>01</span></Link><Link to="/remote-access" className={`nav-item ${pathname === '/remote-access' ? 'selected' : ''}`}><Globe size={19}/> Remote access</Link><Link to="/administration" className={`nav-item ${pathname === '/administration' ? 'selected' : ''}`}><Shield size={19}/> Administration</Link><div className="sidebar-bottom"><div className="mini-brand"><Command size={19}/><span>Your everyday workspace</span></div><AppUpdates/></div></aside><div className="main-shell"><div className="topbar"><div>Workspace <span>/</span> <strong>{toolTitle}</strong></div><span className="local-badge"><span/> Local workspace</span></div>{dueCount > 0 && isHome && <Link to="/tools/picker-water" className="global-water-banner" role="status"><Forklift size={17}/><span>{dueCount} picker{dueCount === 1 ? '' : 's'} need{dueCount === 1 ? 's' : ''} water</span><strong>View schedule →</strong></Link>}<main><Outlet/></main><footer><span>MADE FOR A SMOOTHER WORKDAY</span><span>SCHWALBE <ArrowUpRight size={13}/></span></footer></div></div>;
+  return <div className="app-shell"><aside className="sidebar"><Link to="/" className="brand" aria-label="Schwalbe ToolKit home"><img className="brand-logo" src={supersign} alt=""/><div>SCHWALBE<small>TOOLKIT</small></div></Link><div className="sidebar-section">WORKSPACE</div><Link to="/" className={`nav-item ${isHome ? 'selected' : ''}`}><Grid2X2 size={19}/> Tool hub <span>01</span></Link><Link to="/remote-access" className={`nav-item ${pathname === '/remote-access' ? 'selected' : ''}`}><Globe size={19}/> Remote access</Link><Link to="/administration" className={`nav-item ${pathname === '/administration' ? 'selected' : ''}`}><Shield size={19}/> Administration</Link><div className="sidebar-bottom"><div className="mini-brand"><Command size={19}/><span>Your everyday workspace</span></div><AppUpdates/></div></aside><div className="main-shell"><div className="topbar"><div>Workspace <span>/</span> <strong>{toolTitle}</strong></div><span className="local-badge"><span/> Local workspace</span></div>{dueCount > 0 && isHome && <Link to="/tools/picker-water" className="global-water-banner" role="status"><Forklift size={17}/><span>{dueCount} picker{dueCount === 1 ? '' : 's'} need{dueCount === 1 ? 's' : ''} water</span><strong>View schedule →</strong></Link>}<main><Outlet/></main><footer><span>MADE FOR A SMOOTHER WORKDAY</span><span>SCHWALBE <ArrowUpRight size={13}/></span></footer></div><ChatDock/></div>;
 }
 const root = createRootRoute({ component: Shell, notFoundComponent: () => <><h1>Tool not found</h1><Link to="/">Return to the tool hub</Link></> });
 const index = createRoute({ getParentRoute: () => root, path: '/', component: ToolHub });
@@ -46,8 +45,7 @@ const palletvision = createRoute({ getParentRoute: () => root, path: '/tools/pal
 const library = createRoute({ getParentRoute: () => root, path: '/tools/library', component: LibraryPage });
 const connectPwa = createRoute({ getParentRoute: () => root, path: '/tools/connect-pwa', component: ConnectPwaPage });
 const inventory = createRoute({ getParentRoute: () => root, path: '/tools/inventory', component: InventoryPage });
-const chatbot = createRoute({ getParentRoute: () => root, path: '/tools/chatbot', component: ChatbotPage });
 const remoteAccess = createRoute({ getParentRoute: () => root, path: '/remote-access', component: RemoteAccessPage });
 const administration = createRoute({ getParentRoute: () => root, path: '/administration', component: AdministrationPage });
-export const router = createRouter({ routeTree: root.addChildren([index, counter, pallet, raffle, pickerWater, freight, palletvision, library, connectPwa, inventory, chatbot, remoteAccess, administration]), history: createHashHistory() });
+export const router = createRouter({ routeTree: root.addChildren([index, counter, pallet, raffle, pickerWater, freight, palletvision, library, connectPwa, inventory, remoteAccess, administration]), history: createHashHistory() });
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }

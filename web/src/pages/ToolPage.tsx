@@ -4,7 +4,6 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { toolIcon } from '../icons';
 import { InventoryPage } from '../tools/inventory/InventoryPage';
-import { ChatbotPage } from '../tools/chatbot/ChatbotPage';
 import type { SessionProfile, Tool } from '../types';
 
 export function ToolPage() {
@@ -35,7 +34,6 @@ export function ToolPage() {
   }
 
   if (tool.id === 'inventory') return <InventoryPage />;
-  if (tool.id === 'chatbot') return <ChatbotPage />;
 
   const Icon = toolIcon(tool.icon);
   return (
