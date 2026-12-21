@@ -61,6 +61,7 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     employee_ids = [tool["id"] for tool in employee_tools.json()]
     assert "freight-pictures" in employee_ids
     assert "inventory" in employee_ids
+    assert "chatbot" in employee_ids
     assert "connect-pwa" not in employee_ids
     assert "palletvision-collector" not in employee_ids
     assert client.get("/api/tools/connect-pwa").status_code == 404
@@ -80,8 +81,9 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
         "pallet-label-printer",
         "picker-water",
         "inventory",
+        "chatbot",
     ]
-    assert sum(tool["available"] for tool in tools) == 9
+    assert sum(tool["available"] for tool in tools) == 10
 
     counter = client.get("/api/tools/counter")
     assert counter.status_code == 200

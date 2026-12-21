@@ -13,6 +13,7 @@ import { RafflePage } from '../tools/raffle/RafflePage';
 import { AppUpdates } from '../components/AppUpdates';
 import { PickerWaterPage } from '../tools/pickerWater/PickerWaterPage';
 import { InventoryPage } from '../tools/inventory/InventoryPage';
+import { ChatbotPage } from '../tools/chatbot/ChatbotPage';
 import { duePickers, usePickers, useToday } from '../tools/pickerWater/store';
 import supersign from '../assets/schwalbe-supersign.png';
 function Shell() {
@@ -28,6 +29,7 @@ function Shell() {
     : pathname === '/tools/pallet' ? 'Pallet Label Printer'
     : pathname === '/tools/picker-water' ? 'Picker Water Scheduler'
     : pathname === '/tools/inventory' ? 'Inventory Management'
+    : pathname === '/tools/chatbot' ? 'Chatbot'
     : pathname === '/remote-access' ? 'Remote access'
     : pathname === '/administration' ? 'Administration'
     : 'Counter';
@@ -44,7 +46,8 @@ const palletvision = createRoute({ getParentRoute: () => root, path: '/tools/pal
 const library = createRoute({ getParentRoute: () => root, path: '/tools/library', component: LibraryPage });
 const connectPwa = createRoute({ getParentRoute: () => root, path: '/tools/connect-pwa', component: ConnectPwaPage });
 const inventory = createRoute({ getParentRoute: () => root, path: '/tools/inventory', component: InventoryPage });
+const chatbot = createRoute({ getParentRoute: () => root, path: '/tools/chatbot', component: ChatbotPage });
 const remoteAccess = createRoute({ getParentRoute: () => root, path: '/remote-access', component: RemoteAccessPage });
 const administration = createRoute({ getParentRoute: () => root, path: '/administration', component: AdministrationPage });
-export const router = createRouter({ routeTree: root.addChildren([index, counter, pallet, raffle, pickerWater, freight, palletvision, library, connectPwa, inventory, remoteAccess, administration]), history: createHashHistory() });
+export const router = createRouter({ routeTree: root.addChildren([index, counter, pallet, raffle, pickerWater, freight, palletvision, library, connectPwa, inventory, chatbot, remoteAccess, administration]), history: createHashHistory() });
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }
