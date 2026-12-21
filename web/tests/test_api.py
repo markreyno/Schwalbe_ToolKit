@@ -59,11 +59,11 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     employee_tools = client.get("/api/tools")
     assert employee_tools.status_code == 200
     employee_ids = [tool["id"] for tool in employee_tools.json()]
-    assert "freight-pictures" in employee_ids
-    assert "inventory" in employee_ids
-    assert "connect-pwa" not in employee_ids
+    assert employee_ids == ["library", "connect-pwa", "inventory"]
+    assert "freight-pictures" not in employee_ids
     assert "palletvision-collector" not in employee_ids
-    assert client.get("/api/tools/connect-pwa").status_code == 404
+    assert client.get("/api/tools/connect-pwa").status_code == 200
+    assert client.get("/api/tools/freight-pictures").status_code == 404
     assert client.get("/api/session").json()["role"] == "employee"
 
     sign_in(client, ADMIN_EMAIL)
@@ -73,27 +73,75 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     assert [tool["id"] for tool in tools] == [
         "library",
         "connect-pwa",
-        "freight-pictures",
-        "palletvision-collector",
-        "uline-raffle",
-        "counter",
-        "pallet-label-printer",
-        "picker-water",
         "inventory",
     ]
-    assert sum(tool["available"] for tool in tools) == 9
+    assert sum(tool["available"] for tool in tools) == 3
 
-    counter = client.get("/api/tools/counter")
-    assert counter.status_code == 200
-    assert counter.json()["name"] == "Counter"
+    inventory = client.get("/api/tools/inventory")
+    assert inventory.status_code == 200
+    assert inventory.json()["name"] == "Inventory Management"
+    assert client.get("/api/tools/counter").status_code == 404
     assert client.get("/api/tools/not-a-tool").status_code == 404
     assert client.get("/api/tools/counter%27%20or%201%3D1").status_code == 404
 
-    pallet = client.get("/api/tools", params={"q": "pallet"}).json()
-    assert any(tool["name"] == "Pallet Label Printer" for tool in pallet)
-    assert all(tool["name"] != "Counter" for tool in pallet)
+    library = client.get("/api/tools", params={"q": "library"}).json()
+    assert any(tool["name"] == "Library" for tool in library)
+    assert all(tool["name"] != "Counter" for tool in library)
     assert client.get("/api/tools", params={"q": "%"}).json() == []
     assert client.get("/api/tools", params={"q": "a" * 81}).status_code == 400
+
+
+def test_connect_pwa_requires_sign_in_and_reports_desktop_status(client: TestClient, monkeypatch):
+    client.cookies.clear()
+    locked = client.get("/api/connect-pwa")
+    assert locked.status_code == 401
+
+    account(ADMIN_EMAIL, "admin")
+    sign_in(client, ADMIN_EMAIL)
+
+    from api import connect_pwa
+    from api import main as api_main
+
+    monkeypatch.setattr(api_main, "fetch_hub", lambda action="status", data=None: {
+        **connect_pwa.UNAVAILABLE,
+        "desktopAvailable": True,
+        "running": True,
+        "port": 48734,
+        "error": "",
+        "qrUrl": "https://192.168.1.20:48734/install",
+        "addresses": ["https://192.168.1.20:48734"],
+        "reachability": {"freight": True, "palletvision": False},
+    })
+    live = client.get("/api/connect-pwa")
+    assert live.status_code == 200
+    payload = live.json()
+    assert payload["desktopAvailable"] is True
+    assert payload["running"] is True
+    assert payload["port"] == 48734
+    assert payload["qrUrl"].endswith("/install")
+    assert payload["reachability"]["freight"] is True
+
+    blocked = client.post(
+        "/api/connect-pwa",
+        headers={"origin": "https://evil.example"},
+        json={"action": "retryPhoneCertificate"},
+    )
+    assert blocked.status_code == 403
+
+    unknown = client.post(
+        "/api/connect-pwa",
+        headers={"sec-fetch-site": "same-origin"},
+        json={"action": "explode"},
+    )
+    assert unknown.status_code == 400
+
+    retried = client.post(
+        "/api/connect-pwa",
+        headers={"sec-fetch-site": "same-origin"},
+        json={"action": "retryPhoneCertificate"},
+    )
+    assert retried.status_code == 200
+    assert retried.json()["port"] == 48734
 
 
 def test_demo_notifications_are_stored_and_dismissed(client: TestClient):

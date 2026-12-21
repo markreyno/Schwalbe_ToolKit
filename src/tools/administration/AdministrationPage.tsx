@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Database, Shield } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
+import { ArrowLeft, Database, Shield } from 'lucide-react';
 import { adminPermissions, type AdminView } from '../../../shared/admin';
 
 const empty: AdminView = {
@@ -76,6 +77,7 @@ export function AdministrationPage() {
   const allowed = (permission: string) => view.permissions.includes(permission);
 
   return <div className="remote-access">
+    <Link to="/" className="back-link"><ArrowLeft size={16}/> All tools</Link>
     <header className="page-heading">
       <div>
         <p className="eyebrow">ADMINISTRATORS ONLY</p>
