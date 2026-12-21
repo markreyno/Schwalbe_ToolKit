@@ -133,6 +133,20 @@ Freight Pictures receives original-quality phone pictures over the local network
 
 The Electron host owns the LAN HTTP listener, filesystem writes, checksums, and QR links for this tool. The existing Python-backed counter and printer tools retain their current architecture. See [FREIGHT_PICTURES.md](FREIGHT_PICTURES.md) for network setup and upload behavior.
 
+## Inventory Management
+
+Inventory for WH1 BS, WH1 OS, WH2 BS, and WH2 OS lives in one PostgreSQL database. The desktop tool and the website served by the inventory service both use it. See the in-app Library guide for scanning, AP+ imports, blind counts, recounts, and approval.
+
+```powershell
+pip install -r python/requirements.txt
+$env:DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@db-host:5432/schwalbe_inventory"
+$env:INVENTORY_SECRET = "a-long-random-string"
+$env:INVENTORY_ADMIN_PASSWORD = "change-this-password"
+python python/run_inventory.py
+```
+
+Open that address in a browser, or enter it in Inventory Management on the desktop. `INVENTORY_DEV=1` supplies a local secret and the password `schwalbe-dev` when those two values are omitted. Do not use development mode on the warehouse network.
+
 ## Chatbot
 
 Click **Chat** in the bottom-right corner of any page, type a message, and send it. Every reply is currently `I am not a feature right now, please check back`. There is no retrieval or model yet. The same chat box is on the website after sign-in.
