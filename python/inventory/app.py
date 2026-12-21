@@ -1,3 +1,6 @@
+import hashlib
+import secrets
+from pathlib import Path
 import sys
 import traceback
 from typing import Literal, Optional
@@ -49,6 +52,15 @@ class UserPatch(BaseModel):
     active: Optional[bool] = None
 
 
+class ProductLabelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    barcode: str
+    product_name: str
+    description: str
+    part_number: str
+    pieces: int = Field(strict=True, ge=1, le=10_000_000)
+
+
 class ProductIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     part_number: str
@@ -59,6 +71,7 @@ class ProductIn(BaseModel):
 
 
 class ProductPatch(BaseModel):
+    product_name: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
     part_number: str
     description: Optional[str] = None
@@ -171,6 +184,16 @@ def create_app(settings, engine=None):
         engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
     _enable_sqlite_fk(engine)
     Base.metadata.create_all(engine)
+    if "product_name" not in {col["name"] for col in inspect(engine).get_columns("products")}:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE products ADD COLUMN product_name VARCHAR(160) NOT NULL DEFAULT ''"))
+            conn.execute(text("""
+                UPDATE products SET product_name = COALESCE((
+                    SELECT product_name FROM product_barcodes
+                    WHERE product_barcodes.part_number = products.part_number
+                    ORDER BY barcode LIMIT 1
+                ), '')
+            """))
     _ensure_count_item_lock_columns(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False, future=True)
 
@@ -251,6 +274,18 @@ def create_app(settings, engine=None):
         with request.app.state.engine.connect() as connection:
             connection.execute(text("SELECT 1"))
         return {"ok": True, "database": request.app.state.engine.dialect.name, "areas": service.areas()}
+
+    @app.post("/api/auth/desktop-session")
+    def desktop_session(request: Request, db=Depends(get_db), x_desktop_key: str = Header(default="")):
+        key = getattr(request.app.state, "desktop_key", None)
+        if not key or not secrets.compare_digest(key.encode(), x_desktop_key.encode()):
+            raise ApiError(403, "Desktop access unavailable.")
+        identity = hashlib.sha256(key.encode()).hexdigest()[:24]
+        user = service.ensure_hub_user(db, f"desktop-admin-{identity}@localhost", "admin", settings, "Desktop administrator")
+        if user.role != "admin":
+            raise ApiError(403, "Desktop administrator access is disabled.")
+        db.commit()
+        return {"token": make_token(user.id, settings.secret), "user": service.user_payload(user)}
 
     @app.post("/api/auth/login")
     def login(body: LoginIn, request: Request, db=Depends(get_db)):
@@ -337,6 +372,17 @@ def create_app(settings, engine=None):
     def facets(family: str = "", _user: User = Depends(current_user), db=Depends(get_db)):
         return service.product_facets(db, family)
 
+    @app.post("/api/products/labels", status_code=201)
+    def add_label(body: ProductLabelIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        part = service.clean_part(body.part_number)
+        service.save_label(
+            db, admin, service.clean_barcode(body.barcode),
+            service.clean_text(body.product_name, "a product name", 160, required=True),
+            service.clean_text(body.description, "a description", 400, required=True),
+            part, body.pieces, create_only=True,
+        )
+        return service.product_payload(service.find_product(db, part), True)
+
     @app.post("/api/products")
     def post_product(body: ProductIn, admin: User = Depends(admin_user), db=Depends(get_db)):
         payload, _created = service.save_product(db, admin, body.part_number, body.description, body.product_family, body.product_type, body.expected_qty, True)
@@ -353,9 +399,16 @@ def create_app(settings, engine=None):
             current.product_family if body.product_family is None else body.product_family,
             current.product_type if body.product_type is None else body.product_type,
             current.expected_qty if body.expected_qty is None else body.expected_qty,
-            False,
+            False, product_name=body.product_name,
         )
         return payload
+
+    @app.get("/api/products/scan")
+    def scan_product(barcode: str, _user: User = Depends(current_user), db=Depends(get_db)):
+        label = db.get(service.ProductBarcode, service.clean_barcode(barcode))
+        if not label:
+            raise ApiError(404, "Unknown product barcode. Check the side label or import it first.")
+        return {**service.barcode_payload(label), "description": db.get(service.Product, label.part_number).description}
 
     @app.post("/api/products/import")
     async def import_file(file: UploadFile, admin: User = Depends(admin_user), db=Depends(get_db)):
@@ -461,4 +514,14 @@ def main():
     import uvicorn
     settings = Settings.from_env()
     app = create_app(settings)
+    if settings.host == "127.0.0.1" and settings.port == 8080:
+        directory = Path.home() / ".schwalbe-toolkit"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        key_file = directory / "inventory.key"
+        if not key_file.exists():
+            key_file.touch(mode=0o600, exist_ok=False)
+            key_file.write_text(secrets.token_hex(32), encoding="ascii")
+        key = key_file.read_text(encoding="ascii").strip()
+        if len(key) == 64:
+            app.state.desktop_key = key
     uvicorn.run(app, host=settings.host, port=settings.port, log_level="info")

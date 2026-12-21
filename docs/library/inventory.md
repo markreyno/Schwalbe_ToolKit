@@ -2,24 +2,32 @@
 
 Inventory Management tracks stock in four warehouse areas and keeps every change in one PostgreSQL database. The desktop tool and the inventory website both talk to that database, so a count started on a phone shows up on the desktop.
 
+## Desktop access
+
+With the inventory service running under the same Windows profile on 127.0.0.1 port 8080, Inventory opens with administrator permissions. Everyone using this profile shares the Desktop administrator identity and its audit history. Keep the local key in `~/.schwalbe-toolkit/inventory.key` private. Website Administration has a separate login.
+
 ## Warehouse areas
 
 - **WH1 BS** and **WH2 BS** are bulk-storage racks. A rack can hold several pallets, including more than one pallet of the same part number. Each pallet has its own quantity.
 - **WH1 OS** and **WH2 OS** are open-stock shelves. Each part on a shelf has one loose quantity.
 
-## Scan a location
-
-1. Sign in, then open **Scan**.
-2. Choose the area you are standing in.
-3. Scan or type the shelf or rack barcode and press Enter.
-4. If the barcode already exists, its record opens. If it does not, the system registers it in the area you selected.
-5. Add pallet quantities on a rack, or a loose quantity on a shelf. Removing a loose quantity sets it to zero.
-
-Scanning the same barcode again does not create a second location.
-
 ## Administrators
 
-Administrators can import an AP+ Excel report, edit product records, and build count lists. Employees can scan locations and enter counts. They cannot import, approve, export, or manage accounts.
+Administrators can import an AP+ Excel report, edit product records, and build count lists. The inventory tabs require an administrator account.
+
+### Add a product manually
+
+Choose **Products → Add product**. Scan or type the barcode, then enter Product name, Description, Part number and Pieces. Pieces defaults to 1. For a bundle use the number of tires inside. Add another barcode with the same part number for a different pack size. This preserves the AP+ quantity.
+
+### Import Zebra product labels
+
+In **Products → Import products**, select an Excel .xlsx file. Use one row per side barcode. Format Barcode and Part Number as text to keep leading zeros and suffixes.
+
+| Barcode | Product Name | Description | Part Number | Pieces |
+| --- | --- | --- | --- | --- |
+| 4026495895682 | MARATHON E-PLUS | HS498, B/B+RT, Perf, Smart, DualGuard, TwinSkin, ADD, 50-622, 28x2.00 | 11159055.01 | 10 |
+
+Add a second row using the barcode from the single tire, the same part number and **1** piece. Pieces is the number added per scan. Import AP+ on-hand quantities separately.
 
 ### Import from AP+
 
@@ -27,15 +35,14 @@ Use the first sheet of an `.xlsx` file. The first row is the header. A part-numb
 
 - Part number: Part Number, Item Number, SKU, PN
 - Description: Description, Item Description
-- Family: Product Family, Family
-- Type: Product Type, Type
+- Product name: Product Name
 - On hand: Quantity On Hand, On Hand, Qty
 
 Part numbers use letters, numbers, spaces, and `. _ + -`. The import updates matching products and leaves products that are not in the file alone.
 
 ### Count lists
 
-Create a list by typing part numbers, by filtering product family and product type, or both. Each line stores the part number, description, and expected quantity from the moment the list is created.
+Create a list by searching for part numbers, product names or descriptions and selecting products. Each line stores the part number, description, and expected quantity from the moment the list is created.
 
 AP+ has no API that updates those list quantities. After the list exists, refresh unlocked SKUs from a new AP+ spreadsheet or by editing one expected quantity. A SKU that a counter locked because the scanned quantity matched stays at that confirmed expected quantity when the list is refreshed the next day.
 
@@ -44,19 +51,6 @@ Leave **Hide expected quantities** checked when the counting team should not see
 Open the list when the team should start. Send it for review to stop new entries. Approve it only after every part has a count, including an explicit zero for parts that were not found. Export downloads a reconciled workbook with the summary and every count line.
 
 Request a recount for the parts that need to be counted again. That clears their submitted quantities and reopens the list. The old lines stay in the audit history and in the export's count-line sheet, marked voided.
-
-## Counting teams
-
-1. Enter a team name and the two people counting.
-2. Choose an open count list.
-3. Scan a location. A new barcode is registered in the area you selected.
-4. Enter each pallet or loose quantity you physically see, then submit.
-5. Use **Not found** for a part that is not in the warehouse. Record that separately from a location count.
-6. When expected quantities are visible, lock a SKU after the counted quantity matches. A later spreadsheet or manual update will not change that locked expected quantity. A new count for that SKU, or a recount, clears the lock.
-
-The same pallet or shelf quantity cannot be submitted twice. A second device gets a clear message instead of a second count. If the network drops during a submit, the app retries that same submission once so a lost response cannot create a second quantity. Two devices can count different locations at the same time.
-
-A blind list shows the counted quantity so the team can see progress, and it hides the expected quantity and the variance.
 
 ## Audit and accounts
 

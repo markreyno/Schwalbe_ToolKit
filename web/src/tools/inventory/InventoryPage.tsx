@@ -5,15 +5,11 @@ import { ArrowLeft, Package } from 'lucide-react';
 import { api } from '../../api';
 import { InventoryError, loadApiBase, normalizeBase, request, saveApiBase, saveSession } from './api';
 import { Banners, useAction } from './feedback';
-import { CountPanel } from './CountPanel';
 import { OfficePanel } from './OfficePanel';
-import { ScanPanel } from './ScanPanel';
-import type { InventoryUser, Role, Session } from './types';
+import type { InventoryUser, Session } from './types';
 import type { SessionProfile } from '../../types';
 
-type FloorTab = 'scan' | 'count';
 type OfficeTab = 'products' | 'lists' | 'review' | 'audit' | 'people';
-type Tab = FloorTab | OfficeTab;
 
 const OFFICE_TABS: [OfficeTab, string][] = [
   ['products', 'Products'],
@@ -22,19 +18,6 @@ const OFFICE_TABS: [OfficeTab, string][] = [
   ['audit', 'Audit'],
   ['people', 'People'],
 ];
-
-const FLOOR_TABS: [FloorTab, string][] = [
-  ['scan', 'Scan'],
-  ['count', 'Count'],
-];
-
-function inventoryTabs(role: Role): [Tab, string][] {
-  return role === 'admin' ? OFFICE_TABS : FLOOR_TABS;
-}
-
-function defaultTab(role: Role): Tab {
-  return role === 'admin' ? 'products' : 'scan';
-}
 
 function displayName(email: string) {
   const local = email.split('@')[0] || email;
@@ -67,7 +50,7 @@ export function InventoryPage() {
   const hub = useQuery({ queryKey: ['session'], queryFn: () => api<SessionProfile>('/api/session'), retry: false });
   const [apiBase, setApiBase] = useState(loadApiBase);
   const [session, setSession] = useState<Session | null>(null);
-  const [tab, setTab] = useState<Tab>('products');
+  const [tab, setTab] = useState<OfficeTab>('products');
   const { error, notice, setNotice, busy, run } = useAction(() => {
     saveSession(null);
     setSession(null);
@@ -86,7 +69,7 @@ export function InventoryPage() {
         saveApiBase(next.apiBase);
         saveSession(next);
         setSession(next);
-        setTab(defaultTab(next.user.role));
+        setTab('products');
         setNotice('');
       })
       .catch((err: unknown) => {
@@ -115,7 +98,7 @@ export function InventoryPage() {
       setApiBase(next.apiBase);
       saveSession(next);
       setSession(next);
-      setTab(defaultTab(next.user.role));
+      setTab('products');
       setNotice('Connected with your website account.');
     });
   }
@@ -133,7 +116,6 @@ export function InventoryPage() {
     );
   }
 
-  const tabs = session ? inventoryTabs(session.user.role) : [];
   const isAdmin = session?.user.role === 'admin';
 
   return (
@@ -153,8 +135,8 @@ export function InventoryPage() {
       </header>
       <p className="subtitle">
         {isAdmin
-          ? 'Import AP+ stock, manage products and count lists, and review team work. You are already signed in as '
-          : 'Scan locations and enter team counts. You are already signed in as '}
+          ? 'Import AP+ stock, manage products and count lists, and review inventory. You are already signed in as '
+          : 'Signed in as '}
         {displayName(hub.data.email)} — no second inventory login.
       </p>
       <Banners error={error} notice={notice} />
@@ -183,24 +165,26 @@ export function InventoryPage() {
             </span>
             <span className="inv-muted">{session.apiBase}</span>
           </div>
-          <div className="inv-tabs" role="tablist" aria-label="Inventory sections">
-            {tabs.map(([id, label]) => (
-              <button
-                type="button"
-                key={id}
-                role="tab"
-                aria-selected={tab === id}
-                className={tab === id ? 'selected' : ''}
-                onClick={() => setTab(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {!isAdmin && tab === 'scan' && <ScanPanel session={session} onUnauthorized={() => setSession(null)} />}
-          {!isAdmin && tab === 'count' && <CountPanel session={session} onUnauthorized={() => setSession(null)} />}
-          {isAdmin && (OFFICE_TABS.map(([id]) => id) as OfficeTab[]).includes(tab as OfficeTab) && (
-            <OfficePanel session={session} section={tab as OfficeTab} onUnauthorized={() => setSession(null)} />
+          {isAdmin ? (
+            <>
+              <div className="inv-tabs" role="tablist" aria-label="Inventory sections">
+                {OFFICE_TABS.map(([id, label]) => (
+                  <button
+                    type="button"
+                    key={id}
+                    role="tab"
+                    aria-selected={tab === id}
+                    className={tab === id ? 'selected' : ''}
+                    onClick={() => setTab(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <OfficePanel session={session} section={tab} onUnauthorized={() => setSession(null)} />
+            </>
+          ) : (
+            <p className="inv-muted">Inventory management requires an administrator account.</p>
           )}
         </>
       )}

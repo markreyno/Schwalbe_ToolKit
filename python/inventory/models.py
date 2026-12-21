@@ -1,8 +1,8 @@
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -20,9 +20,19 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class ProductBarcode(Base):
+    __tablename__ = "product_barcodes"
+    barcode: Mapped[str] = mapped_column(String(80), primary_key=True)
+    part_number: Mapped[str] = mapped_column(ForeignKey("products.part_number"), index=True)
+    product_name: Mapped[str] = mapped_column(String(160))
+    pieces: Mapped[int] = mapped_column(Integer)
+
+
 class Product(Base):
+    barcodes: Mapped[List[ProductBarcode]] = relationship(order_by=ProductBarcode.barcode)
     __tablename__ = "products"
     part_number: Mapped[str] = mapped_column(String(64), primary_key=True)
+    product_name: Mapped[str] = mapped_column(String(160), default="")
     description: Mapped[str] = mapped_column(String(400), default="")
     product_family: Mapped[str] = mapped_column(String(120), default="", index=True)
     product_type: Mapped[str] = mapped_column(String(120), default="", index=True)

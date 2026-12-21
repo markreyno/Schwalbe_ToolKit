@@ -8,7 +8,7 @@ const AREAS = [
 const state = {
   token: localStorage.getItem("inv.token") || "",
   user: readJson(localStorage, "inv.user"),
-  view: "scan",
+  view: "products",
   area: localStorage.getItem("inv.area") || "WH1_BS",
   location: null,
   countLocation: null,
@@ -17,8 +17,6 @@ const state = {
   activeList: null,
   products: [],
   productQuery: "",
-  families: [],
-  types: [],
   officeLists: [],
   review: null,
   audit: [],
@@ -89,6 +87,7 @@ async function boot() {
     try { state.user = await api("/api/auth/me"); localStorage.setItem("inv.user", JSON.stringify(state.user)); }
     catch (error) { clearSession(); state.error = error.message; }
   }
+  if (state.user?.role === "admin") return go("products");
   render();
 }
 
@@ -97,8 +96,12 @@ function render() {
     app.innerHTML = loginView();
     return;
   }
-  const views = { scan: scanView, count: countView, products: productsView, lists: listsView, review: reviewView, audit: auditView, people: peopleView };
-  const current = views[state.view] || scanView;
+  if (state.user.role !== "admin") {
+    app.innerHTML = shell('<p class="muted">Inventory management requires an administrator account.</p>');
+    return;
+  }
+  const views = { products: productsView, lists: listsView, review: reviewView, audit: auditView, people: peopleView };
+  const current = views[state.view] || productsView;
   app.innerHTML = shell(current());
   const focus = app.querySelector("[data-autofocus]");
   if (focus && document.activeElement === document.body) focus.focus();
@@ -106,7 +109,7 @@ function render() {
 
 function shell(content) {
   const admin = state.user.role === "admin";
-  const tabs = [["scan", "Scan"], ["count", "Count"]];
+  const tabs = [];
   if (admin) tabs.push(["products", "Products"], ["lists", "Lists"], ["review", "Review"], ["audit", "Audit"], ["people", "People"]);
   return `<div class="shell">
     <header class="top">
@@ -211,25 +214,30 @@ function countView() {
 
 function productsView() {
   if (state.loading) return loadingPanel("Product records");
-  const rows = state.products.map((product) => `<tr><td>${esc(product.part_number)}</td><td>${esc(product.description)}</td><td>${esc(product.product_family)}</td><td>${esc(product.product_type)}</td><td>${esc(product.expected_qty)}</td></tr>`).join("");
+  const rows = state.products.map((product) => `<tr><td>${esc(product.part_number)}</td><td>${esc(product.description)}</td><td>${esc(product.product_name)}</td><td>${esc(product.expected_qty)}</td></tr>`).join("");
   return `<section class="panel"><h2>Product records</h2>
     <form data-form="product-search" class="scan"><label>Search<input name="q" value="${esc(state.productQuery)}"></label><button class="secondary" type="submit">Search</button></form>
-    <div class="table-wrap"><table><thead><tr><th>Part</th><th>Description</th><th>Family</th><th>Type</th><th>Expected</th></tr></thead><tbody>${rows || `<tr><td colspan="5">No products yet.</td></tr>`}</tbody></table></div>
-    <h2>Add or update one part</h2>
-    <form data-form="product"><label>Part number<input name="part_number" required></label><label>Description<input name="description"></label><label>Product family<input name="product_family"></label><label>Product type<input name="product_type"></label><label>Expected quantity<input name="expected_qty" inputmode="numeric" value="0"></label><button class="primary" type="submit">Save product</button></form>
+    <div class="table-wrap"><table><thead><tr><th>Part</th><th>Description</th><th>Product name</th><th>Expected</th></tr></thead><tbody>${rows || `<tr><td colspan="4">No products yet.</td></tr>`}</tbody></table></div>
+    <h2>Add product</h2>
+    <form data-form="product">
+      <label>Barcode<input name="barcode" required></label>
+      <label>Product name<input name="product_name" required></label>
+      <label>Description<input name="description" required></label>
+      <label>Part number<input name="part_number" required></label>
+      <label>Pieces<input name="pieces" required type="number" min="1" step="1" value="1"></label>
+      <button class="primary" type="submit">Save product</button>
+    </form>
     <h2>Import an AP+ report</h2>
-    <p class="muted">Use the first sheet of an .xlsx file. The header row needs a part number column, plus description, product family, product type, and on-hand quantity when you have them.</p>
+    <p class="muted">Use the first sheet of an .xlsx file. The header row needs a part number column, plus product name, description and on-hand quantity when you have them.</p>
     <form data-form="import"><label>Excel file<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label><button class="primary" type="submit">Import</button></form>
   </section>`;
 }
 
 function listsView() {
   if (state.loading) return loadingPanel("Count lists");
-  const familyOptions = state.families.map((family) => `<option>${esc(family)}</option>`).join("");
-  const typeOptions = state.types.map((type) => `<option>${esc(type)}</option>`).join("");
   const existing = state.officeLists.map((list) => `<tr><td>${esc(list.name)}</td><td>${esc(list.status)}</td><td>${esc(list.counted_count)} / ${esc(list.part_count)}</td><td>${list.hide_expected ? "Hidden" : "Visible"}</td><td>${list.status === "draft" ? `<button type="button" class="secondary" data-action="open-list" data-id="${esc(list.id)}">Open</button>` : ""}</td></tr>`).join("");
-  return `<section class="panel"><h2>New count list</h2><p class="muted">Pick part numbers, filter by family and type, or do both. The list starts with the current AP+ expected quantity. Leave expected quantities visible when the team should lock a matching SKU.</p>
-    <form data-form="count-list"><label>Name<input name="name" required></label><label class="check"><input type="checkbox" name="hide_expected" checked> Hide expected quantities from counting teams</label><label>Part numbers, one per line<textarea name="part_numbers" style="min-height:110px;width:100%;font:inherit;padding:10px;border:1px solid #bfcfd8;border-radius:8px"></textarea></label><label>Product family<select name="product_family"><option value="">Any family</option>${familyOptions}</select></label><label>Product type<select name="product_type"><option value="">Any type</option>${typeOptions}</select></label><button class="primary" type="submit">Create draft</button></form>
+  return `<section class="panel"><h2>New count list</h2><p class="muted">Enter one part number per line. The list starts with the current AP+ expected quantity. Leave expected quantities visible when the team should lock a matching SKU.</p>
+    <form data-form="count-list"><label>Name<input name="name" required></label><label class="check"><input type="checkbox" name="hide_expected" checked> Hide expected quantities from counting teams</label><label>Part numbers, one per line<textarea name="part_numbers" style="min-height:110px;width:100%;font:inherit;padding:10px;border:1px solid #bfcfd8;border-radius:8px"></textarea></label><button class="primary" type="submit">Create list</button></form>
     <h2>Existing lists</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Status</th><th>Progress</th><th>Expected</th><th></th></tr></thead><tbody>${existing || `<tr><td colspan="5">No count lists yet.</td></tr>`}</tbody></table></div></section>`;
 }
 
@@ -357,9 +365,8 @@ async function go(view) {
   state.loading = true;
   render();
   try {
-    if (view === "count") await loadLists();
     if (view === "products") await loadProducts();
-    if (view === "lists") { await loadFacets(); await loadOfficeLists(); }
+    if (view === "lists") { await loadOfficeLists(); }
     if (view === "review") await loadOfficeLists();
     if (view === "audit") state.audit = (await api("/api/audit?limit=100")).items;
     if (view === "people") state.users = await api("/api/users");
@@ -375,6 +382,7 @@ async function login(data) {
   state.user = result.user;
   localStorage.setItem("inv.token", state.token);
   localStorage.setItem("inv.user", JSON.stringify(state.user));
+  if (state.user.role === "admin") await go("products");
   state.notice = "Signed in.";
 }
 
@@ -484,8 +492,8 @@ async function loadProducts() {
 }
 
 async function saveProduct(data) {
-  await api("/api/products", { method: "POST", json: {
-    part_number: value(data, "part_number"), description: value(data, "description"), product_family: value(data, "product_family"), product_type: value(data, "product_type"), expected_qty: whole(data, "expected_qty"),
+  await api("/api/products/labels", { method: "POST", json: {
+    part_number: value(data, "part_number"), description: value(data, "description"), barcode: value(data, "barcode"), product_name: value(data, "product_name"), pieces: whole(data, "pieces"),
   } });
   state.notice = "Product saved.";
   await loadProducts();
@@ -501,11 +509,6 @@ async function importFile(form) {
   await loadProducts();
 }
 
-async function loadFacets() {
-  const facets = await api("/api/products/facets");
-  state.families = facets.families;
-  state.types = facets.types;
-}
 
 async function loadOfficeLists() {
   state.officeLists = await api("/api/count-lists?scope=all");
@@ -515,7 +518,6 @@ async function createList(data) {
   const parts = value(data, "part_numbers").split(/\r?\n/).map((part) => part.trim()).filter(Boolean);
   await api("/api/count-lists", { method: "POST", json: {
     name: value(data, "name"), hide_expected: data.get("hide_expected") === "on", part_numbers: parts,
-    product_family: value(data, "product_family"), product_type: value(data, "product_type"),
   } });
   state.notice = "Draft count list created. Open it when the team should start.";
   await loadOfficeLists();

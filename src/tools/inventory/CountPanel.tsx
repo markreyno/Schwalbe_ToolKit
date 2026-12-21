@@ -1,3 +1,4 @@
+import { ProductScanner, type ProductLabel } from "../../../shared/ProductScanner";
 import { FormEvent, useEffect, useState } from "react";
 import { postEntry, request, uuid } from "./api";
 import { Banners, useAction } from "./feedback";
@@ -22,6 +23,7 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
   const [active, setActive] = useState<CountList | null>(null);
   const [area, setArea] = useState<AreaCode>("WH1_BS");
   const [barcode, setBarcode] = useState("");
+  const [pending, setPending] = useState(false);
   const [location, setLocation] = useState<LocationRecord | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
 
@@ -55,6 +57,7 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
     event.preventDefault();
     void run(async () => {
       const found = await request<LocationRecord>(session, "/api/locations/scan", { method: "POST", json: { barcode, area } });
+      setPending(false);
       setLocation(found);
       setLines([{ part_number: active?.items?.[0]?.part_number || "", quantity: "", pallet_key: "" }]);
       setBarcode("");
@@ -64,7 +67,7 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!active || !location || !team) return;
+    if (pending || !active || !location || !team) return;
     void run(async () => {
       const kind = location.storage === "pallet" ? "pallet" : "loose";
       const payload = lines.filter(line => line.part_number && line.quantity.trim() !== "").map(line => ({
@@ -138,6 +141,20 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
         <label>Location barcode<input value={barcode} onChange={event => setBarcode(event.target.value)} autoComplete="off" required/></label>
         <button className="inv-primary" type="submit" disabled={busy}>Scan location</button>
       </form>
+      {location && <ProductScanner key={location.id} disabled={busy} onPending={setPending}
+        lookup={code => request<ProductLabel>(session, `/api/products/scan?barcode=${encodeURIComponent(code)}`)}
+        apply={label => {
+          const part = label.part_number;
+          const item = active.items?.find(row => row.part_number === part);
+          if (!item) throw new Error("This part is not on the selected list.");
+          if (item.locked) throw new Error("This part is locked.");
+          setLines(rows => {
+            const index = rows.map(row => row.part_number).lastIndexOf(part);
+            const target = index >= 0 ? index : rows.findIndex(row => !row.quantity && !row.pallet_key);
+            if (target < 0) return [...rows, { part_number: part, quantity: String(label.pieces), pallet_key: "" }];
+            return rows.map((row, i) => i === target ? { ...row, part_number: part, quantity: String(Number(row.quantity) + label.pieces) } : row);
+          });
+        }} />}
       {location && <form onSubmit={submit}>
         <h2>{location.area_label} · {location.barcode}</h2>
         {lines.map((line, index) => <div className="inv-line" key={index}>
@@ -148,7 +165,7 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
         </div>)}
         <div className="inv-actions">
           <button type="button" className="inv-secondary" onClick={() => setLines(current => [...current, { part_number: active.items?.[0]?.part_number || "", quantity: "", pallet_key: "" }])}>Add {location.storage === "pallet" ? "pallet" : "part"}</button>
-          <button className="inv-primary" type="submit" disabled={busy}>Submit location count</button>
+          <button className="inv-primary" type="submit" disabled={busy || pending}>Submit location count</button>
         </div>
       </form>}
     </section>

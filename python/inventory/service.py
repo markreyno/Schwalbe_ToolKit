@@ -14,10 +14,12 @@ from inventory.domain import (
     dump_json, integrity_kind, load_json, map_headers, member_name, normalize_team,
     parse_qty, same_pair, summarize_parts, team_key,
 )
+from sqlalchemy.orm import selectinload
+
 from inventory.errors import ApiError
 from inventory.models import (
     AuditEvent, CountEntry, CountList, CountListItem, CountSession, Location, LooseStock,
-    Pallet, Product, RecountRequest, SubmissionReceipt, User,
+    Pallet, Product, ProductBarcode, RecountRequest, SubmissionReceipt, User,
 )
 from inventory.security import hash_password, verify_password
 
@@ -210,10 +212,17 @@ def find_product(db, part_number):
     return db.scalar(select(Product).where(func.lower(Product.part_number) == part.casefold()))
 
 
+def barcode_payload(label):
+    return {"barcode": label.barcode, "part_number": label.part_number,
+            "product_name": label.product_name, "pieces": label.pieces}
+
+
 def product_payload(product, include_expected):
     payload = {
         "part_number": product.part_number,
         "description": product.description,
+        "product_name": product.product_name,
+        "barcodes": [barcode_payload(label) for label in product.barcodes],
         "product_family": product.product_family,
         "product_type": product.product_type,
         "updated_at": iso(product.updated_at),
@@ -224,11 +233,13 @@ def product_payload(product, include_expected):
 
 
 def search_products(db, actor, query, family, product_type, limit, offset):
-    stmt = select(Product)
+    stmt = select(Product).options(selectinload(Product.barcodes))
     count_stmt = select(func.count()).select_from(Product)
     if query:
         like = "%{}%".format(query.strip().lower())
-        condition = func.lower(Product.part_number).like(like) | func.lower(Product.description).like(like)
+        condition = (func.lower(Product.part_number).like(like) | func.lower(Product.description).like(like)
+                     | func.lower(Product.product_name).like(like)
+                     | Product.barcodes.any(func.lower(ProductBarcode.barcode).like(like)))
         stmt = stmt.where(condition)
         count_stmt = count_stmt.where(condition)
     if family:
@@ -260,7 +271,13 @@ def _apply_product(product, description, family, product_type, expected_qty):
     product.updated_at = now()
 
 
-def save_product(db, actor, part_number, description, family, product_type, expected_qty, creating):
+def set_product_name(product, name):
+    product.product_name = name
+    for barcode in product.barcodes:
+        barcode.product_name = name
+
+
+def save_product(db, actor, part_number, description, family, product_type, expected_qty, creating, product_name=None):
     part = clean_part(part_number)
     description = clean_text(description or "", "a description", 400)
     family = clean_text(family or "", "a product family", 120)
@@ -278,11 +295,13 @@ def save_product(db, actor, part_number, description, family, product_type, expe
     if existing is None:
         raise ApiError(404, "Product {} was not found. Import the AP+ report or add the product first.".format(part))
     before = product_payload(existing, True)
+    name = existing.product_name if product_name is None else clean_text(product_name, "a product name", 160, required=True)
     changed = (
-        existing.description != description or existing.product_family != family
+        existing.product_name != name or existing.description != description or existing.product_family != family
         or existing.product_type != product_type or existing.expected_qty != expected_qty
     )
     if changed:
+        set_product_name(existing, name)
         _apply_product(existing, description, family, product_type, expected_qty)
         record_audit(db, actor, "product.update", "product", existing.part_number, "Updated product {}.".format(existing.part_number), before=before, after=product_payload(existing, True))
     return product_payload(existing, True), False
@@ -307,6 +326,53 @@ def _cell_text(row, mapping, key):
     return _excel_text(value)
 
 
+def import_label(db, actor, row, mapping, part, description, seen):
+    barcode = clean_barcode(_cell_text(row, mapping, "barcode"))
+    name = clean_text(_cell_text(row, mapping, "product_name"), "a product name", 160, required=True)
+    try:
+        pieces = parse_qty(row[mapping["pieces"]])
+        if pieces < 1:
+            raise ValueError
+    except (ValueError, OverflowError, IndexError):
+        raise ApiError(422, "Pieces must be a positive whole number.")
+    if barcode in seen:
+        raise ApiError(422, "Duplicate barcode in this file.")
+    status = save_label(db, actor, barcode, name, description, part, pieces)
+    seen.add(barcode)
+    return status
+
+
+def save_label(db, actor, barcode, name, description, part, pieces, *, create_only=False):
+    label = db.get(ProductBarcode, barcode)
+    if create_only and label:
+        raise ApiError(409, "That barcode already exists. Use a different barcode for another pack size.")
+    product = find_product(db, part)
+    if label and (not product or label.part_number != product.part_number):
+        raise ApiError(422, "Barcode already belongs to another part.")
+    if product is None:
+        product = Product(part_number=part, description=description, updated_at=now())
+        db.add(product)
+        db.flush()
+    before = product_payload(product, True)
+    if not label:
+        label = ProductBarcode(barcode=barcode, part_number=product.part_number)
+        product.barcodes.append(label)
+        status = "created"
+    elif (label.pieces, label.product_name, product.description) == (pieces, name, description or product.description):
+        return "unchanged"
+    else:
+        status = "updated"
+    label.pieces = pieces
+    set_product_name(product, name)
+    product.description = description or product.description
+    product.updated_at = now()
+    db.flush()
+    action = "Added" if create_only else "Imported"
+    record_audit(db, actor, "product.barcode", "product", product.part_number,
+                 f"{action} {barcode} ({pieces} pieces).", before=before, after=product_payload(product, True))
+    return status
+
+
 def import_products(db, actor, content):
     if len(content) > 10 * 1024 * 1024:
         raise ApiError(413, "The spreadsheet is larger than 10 MB.")
@@ -327,6 +393,8 @@ def import_products(db, actor, content):
                 if row and any(cell not in (None, "") for cell in row):
                     header = row
                     mapping = map_headers(header)
+                    if "pieces" in mapping and not {"barcode", "product_name"} <= mapping.keys():
+                        raise ApiError(400, "Include Barcode and Product Name with Pieces.")
                 continue
             if row is None or all(cell in (None, "") for cell in row):
                 continue
@@ -336,6 +404,13 @@ def import_products(db, actor, content):
                     raise ApiError(422, "Part number is blank.")
                 part = clean_part(_excel_text(raw_part))
                 description = clean_text(_cell_text(row, mapping, "description"), "a description", 400)
+                if "pieces" in mapping:
+                    status = import_label(db, actor, row, mapping, part, description, seen)
+                    created += status == "created"
+                    updated += status == "updated"
+                    unchanged += status == "unchanged"
+                    continue
+                name = clean_text(_cell_text(row, mapping, "product_name"), "a product name", 160)
                 family = clean_text(_cell_text(row, mapping, "family"), "a product family", 120)
                 product_type = clean_text(_cell_text(row, mapping, "type"), "a product type", 120)
                 if "qty" in mapping and mapping["qty"] < len(row):
@@ -359,21 +434,23 @@ def import_products(db, actor, content):
             seen.add(key)
             existing = find_product(db, part)
             if existing is None:
-                product = Product(part_number=part, description=description, product_family=family, product_type=product_type, expected_qty=expected or 0, updated_at=now())
+                product = Product(part_number=part, product_name=name, description=description, product_family=family, product_type=product_type, expected_qty=expected or 0, updated_at=now())
                 db.add(product)
                 db.flush()
                 created += 1
                 record_audit(db, actor, "product.create", "product", part, "Imported product {}.".format(part), after=product_payload(product, True))
                 continue
+            name = name or existing.product_name
             next_qty = existing.expected_qty if expected is None else expected
             before = product_payload(existing, True)
             changed = (
-                existing.description != description or existing.product_family != family
+                existing.product_name != name or existing.description != description or existing.product_family != family
                 or existing.product_type != product_type or existing.expected_qty != next_qty
             )
             if not changed:
                 unchanged += 1
                 continue
+            set_product_name(existing, name)
             _apply_product(existing, description, family, product_type, next_qty)
             updated += 1
             record_audit(db, actor, "product.update", "product", existing.part_number, "Imported update for {}.".format(existing.part_number), before=before, after=product_payload(existing, True))

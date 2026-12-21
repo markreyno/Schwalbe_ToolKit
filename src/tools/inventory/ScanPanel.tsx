@@ -1,3 +1,4 @@
+import { ProductScanner, type ProductLabel } from "../../../shared/ProductScanner";
 import { FormEvent, useState } from "react";
 import { request } from "./api";
 import { Banners, useAction } from "./feedback";
@@ -7,6 +8,7 @@ export function ScanPanel({ session, onUnauthorized }: { session: Session; onUna
   const { error, notice, setNotice, busy, run } = useAction(onUnauthorized);
   const [area, setArea] = useState<AreaCode>("WH1_BS");
   const [barcode, setBarcode] = useState("");
+  const [pending, setPending] = useState(false);
   const [location, setLocation] = useState<LocationRecord | null>(null);
   const [part, setPart] = useState("");
   const [quantity, setQuantity] = useState("");
@@ -16,6 +18,10 @@ export function ScanPanel({ session, onUnauthorized }: { session: Session; onUna
     event.preventDefault();
     void run(async () => {
       const found = await request<LocationRecord>(session, "/api/locations/scan", { method: "POST", json: { barcode, area } });
+      setPending(false);
+      setPart("");
+      setQuantity("");
+      setSlot("");
       setLocation(found);
       setBarcode("");
       setNotice(found.created ? "Location registered." : "Location found.");
@@ -24,7 +30,7 @@ export function ScanPanel({ session, onUnauthorized }: { session: Session; onUna
 
   function saveStock(event: FormEvent) {
     event.preventDefault();
-    if (!location) return;
+    if (!location || pending) return;
     const qty = Number(quantity);
     void run(async () => {
       if (!Number.isInteger(qty) || qty < 0) throw new Error("Enter a whole number.");
@@ -85,11 +91,19 @@ export function ScanPanel({ session, onUnauthorized }: { session: Session; onUna
           </tbody>
         </table>
       </div>
+      <ProductScanner key={location.id} disabled={busy} onPending={setPending}
+        lookup={code => request<ProductLabel>(session, `/api/products/scan?barcode=${encodeURIComponent(code)}`)}
+        apply={label => {
+          if (quantity && part !== label.part_number) throw new Error("Save or clear the current part first.");
+          if (quantity && !/^\d+$/.test(quantity)) throw new Error("Correct the quantity before scanning.");
+          setPart(label.part_number);
+          setQuantity(value => String(Number(value) + label.pieces));
+        }} />
       <form className="inv-line" onSubmit={saveStock}>
         <label>Part number<input value={part} onChange={event => setPart(event.target.value)} required/></label>
         {location.storage === "pallet" && <label>Pallet label<input value={slot} onChange={event => setSlot(event.target.value)}/></label>}
         <label>Quantity<input value={quantity} onChange={event => setQuantity(event.target.value)} inputMode="numeric" required/></label>
-        <button className="inv-secondary" type="submit" disabled={busy}>{location.storage === "pallet" ? "Add pallet" : "Save loose quantity"}</button>
+        <button className="inv-secondary" type="submit" disabled={busy || pending}>{location.storage === "pallet" ? "Add pallet" : "Save loose quantity"}</button>
       </form>
     </section>}
   </div>;

@@ -1,16 +1,11 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ArrowLeft, Package } from 'lucide-react';
-import { loadApiBase, loadSession, normalizeBase, request, saveApiBase, saveSession } from './api';
-import { Banners, useAction } from './feedback';
-import { CountPanel } from './CountPanel';
-import { OfficePanel } from './OfficePanel';
-import { ScanPanel } from './ScanPanel';
-import type { InventoryUser, Role, Session } from './types';
 
-type FloorTab = 'scan' | 'count';
+import { OfficePanel } from './OfficePanel';
+import type { Session } from './types';
+
 type OfficeTab = 'products' | 'lists' | 'review' | 'audit' | 'people';
-type Tab = FloorTab | OfficeTab;
 
 const OFFICE_TABS: [OfficeTab, string][] = [
   ['products', 'Products'],
@@ -20,83 +15,27 @@ const OFFICE_TABS: [OfficeTab, string][] = [
   ['people', 'People'],
 ];
 
-const FLOOR_TABS: [FloorTab, string][] = [
-  ['scan', 'Scan'],
-  ['count', 'Count'],
-];
-
-function inventoryTabs(role: Role): [Tab, string][] {
-  return role === 'admin' ? OFFICE_TABS : FLOOR_TABS;
-}
-
-function defaultTab(role: Role): Tab {
-  return role === 'admin' ? 'products' : 'scan';
-}
-
 export function InventoryPage() {
-  const [apiBase, setApiBase] = useState(loadApiBase);
-  const [session, setSession] = useState<Session | null>(loadSession);
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [tab, setTab] = useState<Tab>(() => defaultTab(loadSession()?.user.role ?? 'employee'));
-  const { error, notice, setNotice, busy, run } = useAction(() => {
-    saveSession(null);
-    setSession(null);
-  });
+  const [session, setSession] = useState<Session | null>(null);
+  const [opening, setOpening] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const [tab, setTab] = useState<OfficeTab>('products');
 
   useEffect(() => {
-    const saved = loadSession();
-    if (!saved) return;
-    void request<InventoryUser>(saved, '/api/auth/me')
-      .then(user => {
-        const next = { ...saved, user };
-        setSession(next);
-        setTab(defaultTab(user.role));
-      })
-      .catch(() => {
-        saveSession(null);
-        setSession(null);
-      });
-  }, []);
-
-  function connect(event: FormEvent) {
-    event.preventDefault();
-    void run(async () => {
-      const base = normalizeBase(apiBase);
-      await request({ apiBase: base }, '/api/health');
-      saveApiBase(base);
-      setApiBase(base);
-      setNotice('Connected to the inventory server.');
+    let cancelled = false;
+    void window.toolkit.inventorySession().catch(() => null).then(next => {
+      if (cancelled) return;
+      setSession(next?.user.role === 'admin' ? next : null);
+      setOpening(false);
     });
-  }
+    return () => { cancelled = true; };
+  }, [attempt]);
 
-  function login(event: FormEvent) {
-    event.preventDefault();
-    void run(async () => {
-      const base = normalizeBase(apiBase);
-      const result = await request<{ token: string; user: InventoryUser }>(
-        { apiBase: base },
-        '/api/auth/login',
-        { method: 'POST', json: { username, password } },
-      );
-      const next = { apiBase: base, token: result.token, user: result.user };
-      saveApiBase(base);
-      saveSession(next);
-      setSession(next);
-      setPassword('');
-      setTab(defaultTab(result.user.role));
-      setNotice(`Signed in as ${result.user.display_name}.`);
-    });
-  }
-
-  function signOut() {
-    saveSession(null);
+  function retryDesktop() {
     setSession(null);
-    setNotice('');
+    setOpening(true);
+    setAttempt(value => value + 1);
   }
-
-  const isAdmin = session?.user.role === 'admin';
-  const tabs = session ? inventoryTabs(session.user.role) : [];
 
   return (
     <>
@@ -114,60 +53,24 @@ export function InventoryPage() {
         <span className="badge green">Shared database</span>
       </header>
       <p className="subtitle">
-        {isAdmin
-          ? 'Import AP+ stock, manage products and count lists, and review team work — same administrator tools as the website.'
-          : 'Scan locations and enter team counts. The desktop tool and website stay in step on the shared database.'}
+        Import AP+ stock, manage products and count lists, and review inventory.
       </p>
-      <Banners error={error} notice={notice} />
-      {!session && (
+      {opening && <p role="status">Opening inventory…</p>}
+      {!opening && !session && (
         <section className="inv-panel inv-connect">
-          <h2>Connect</h2>
-          <p className="inv-muted">
-            Enter the address of the inventory server. The website hub uses that same address.
-          </p>
-          <form onSubmit={connect} className="inv-scan">
-            <label>
-              Server address
-              <input value={apiBase} onChange={event => setApiBase(event.target.value)} inputMode="url" required />
-            </label>
-            <button className="inv-secondary" type="submit" disabled={busy}>
-              Test connection
-            </button>
-          </form>
-          <form onSubmit={login}>
-            <label>
-              Username
-              <input value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" required />
-            </label>
-            <label>
-              Password
-              <input
-                value={password}
-                onChange={event => setPassword(event.target.value)}
-                type="password"
-                autoComplete="current-password"
-                required
-              />
-            </label>
-            <button className="inv-primary" type="submit" disabled={busy}>
-              Sign in
-            </button>
-          </form>
+          <h2>Desktop inventory is unavailable</h2>
+          <p className="inv-muted">Check that the inventory service is running on this computer, then try again.</p>
+          <button type="button" className="inv-primary" onClick={retryDesktop}>Retry</button>
         </section>
       )}
-      {session && (
+      {!opening && session && (
         <>
           <div className="inv-session">
-            <span>
-              {session.user.display_name} · {isAdmin ? 'Administrator' : 'Employee'}
-            </span>
+            <span>{session.user.display_name}</span>
             <span className="inv-muted">{session.apiBase}</span>
-            <button type="button" className="inv-link" onClick={signOut}>
-              Sign out
-            </button>
           </div>
           <div className="inv-tabs" role="tablist" aria-label="Inventory sections">
-            {tabs.map(([id, label]) => (
+            {OFFICE_TABS.map(([id, label]) => (
               <button
                 type="button"
                 key={id}
@@ -180,11 +83,7 @@ export function InventoryPage() {
               </button>
             ))}
           </div>
-          {!isAdmin && tab === 'scan' && <ScanPanel session={session} onUnauthorized={signOut} />}
-          {!isAdmin && tab === 'count' && <CountPanel session={session} onUnauthorized={signOut} />}
-          {isAdmin && (OFFICE_TABS.map(([id]) => id) as OfficeTab[]).includes(tab as OfficeTab) && (
-            <OfficePanel session={session} section={tab as OfficeTab} onUnauthorized={signOut} />
-          )}
+          <OfficePanel session={session} section={tab} onUnauthorized={retryDesktop} />
         </>
       )}
     </>

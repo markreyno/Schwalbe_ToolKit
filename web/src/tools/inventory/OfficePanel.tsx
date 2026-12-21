@@ -24,14 +24,10 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [selectedPart, setSelectedPart] = useState<string | null>(null);
   const [addingProduct, setAddingProduct] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const [productFamilyFilters, setProductFamilyFilters] = useState<string[]>([]);
   const [draftPart, setDraftPart] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
-  const [draftFamily, setDraftFamily] = useState("");
-  const [draftType, setDraftType] = useState("");
+  const [draftName, setDraftName] = useState("");
   const [draftExpected, setDraftExpected] = useState("0");
-  const [families, setFamilies] = useState<string[]>([]);
-  const [types, setTypes] = useState<string[]>([]);
   const [lists, setLists] = useState<CountList[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
@@ -41,8 +37,6 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [pickerQuery, setPickerQuery] = useState("");
-  const [pickerFamily, setPickerFamily] = useState("");
-  const [pickerType, setPickerType] = useState("");
   const [listName, setListName] = useState("");
   const [hideExpected, setHideExpected] = useState(true);
   const [review, setReview] = useState<CountList | null>(null);
@@ -77,17 +71,10 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     setLists(await request<CountList[]>(session, "/api/count-lists?scope=all"));
   }
 
-  async function loadFacets() {
-    const facets = await request<{ families: string[]; types: string[] }>(session, "/api/products/facets");
-    setFamilies(facets.families);
-    setTypes(facets.types);
-  }
-
   function fillProductForm(product: Product | null) {
     setDraftPart(product?.part_number || "");
     setDraftDescription(product?.description || "");
-    setDraftFamily(product?.product_family || "");
-    setDraftType(product?.product_type || "");
+    setDraftName(product?.product_name || "");
     setDraftExpected(String(product?.expected_qty ?? 0));
   }
 
@@ -106,10 +93,10 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   useEffect(() => {
     void run(async () => {
       if (section === "products") {
-        await Promise.all([loadFacets(), loadAllProducts()]);
+        await loadAllProducts();
       }
       if (section === "lists") {
-        await Promise.all([loadFacets(), refreshLists(), loadAllProducts()]);
+        await Promise.all([refreshLists(), loadAllProducts()]);
       }
       if (section === "review") await refreshLists();
       if (section === "audit") setAudit((await request<{ items: AuditItem[] }>(session, "/api/audit?limit=100")).items);
@@ -117,7 +104,8 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     });
   }, [section, session]);
 
-  function saveProduct(event: FormEvent) {
+  function saveProduct(event: FormEvent<HTMLFormElement>) {
+    const data = new FormData(event.currentTarget);
     event.preventDefault();
     const part = draftPart.trim();
     if (!part) {
@@ -127,22 +115,27 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       return;
     }
     void run(async () => {
-      await request(session, "/api/products", {
-        method: "POST",
-        json: {
+      const result = await request<Product>(session, addingProduct ? "/api/products/labels" : "/api/products", {
+        method: addingProduct ? "POST" : "PATCH",
+        json: addingProduct ? {
+          barcode: data.get("barcode"),
+          product_name: data.get("product_name"),
+          description: draftDescription,
+          part_number: part,
+          pieces: Number(data.get("pieces")),
+        } : {
           part_number: part,
           description: draftDescription,
-          product_family: draftFamily,
-          product_type: draftType,
+          product_name: draftName,
           expected_qty: Number(draftExpected || 0),
         },
       });
       const next = await loadAllProducts();
-      const saved = next.find(item => item.part_number === part) || null;
+      const saved = next.find(item => item.part_number === result.part_number) || result;
       setAddingProduct(false);
-      setSelectedPart(part);
+      setSelectedPart(result.part_number);
       fillProductForm(saved);
-      setNotice(addingProduct ? "Product created." : "Product updated.");
+      setNotice(addingProduct ? "Product barcode added." : "Product updated.");
     });
   }
 
@@ -154,12 +147,11 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     const body = new FormData();
     body.append("file", file);
     void run(async () => {
-      const result = await request<{ created: number; updated: number; unchanged: number; skipped: number }>(session, "/api/products/import", { method: "POST", body });
-      setNotice(`Import finished. ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged, ${result.skipped} skipped.`);
+      const result = await request<{ created: number; updated: number; unchanged: number; skipped: number; errors: { row: number; message: string }[] }>(session, "/api/products/import", { method: "POST", body });
+      setNotice(`Import finished. ${result.created} created, ${result.updated} updated, ${result.unchanged} unchanged, ${result.skipped} skipped. ${result.errors?.slice(0, 3).map(e => `Row ${e.row}: ${e.message}`).join(" ") || ""}`);
       formElement.reset();
       setImportOpen(false);
       await loadAllProducts();
-      await loadFacets();
     });
   }
 
@@ -168,8 +160,6 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     setHideExpected(true);
     setPicked([]);
     setPickerQuery("");
-    setPickerFamily("");
-    setPickerType("");
   }
 
   function createList(event: FormEvent) {
@@ -188,8 +178,6 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
           name: listName.trim(),
           hide_expected: hideExpected,
           part_numbers: parts,
-          product_family: "",
-          product_type: "",
         },
       });
       resetCreateForm();
@@ -305,14 +293,12 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const pickerProducts = useMemo(() => {
     const needle = pickerQuery.trim().toLowerCase();
     return catalog.filter(product => {
-      if (pickerFamily && product.product_family !== pickerFamily) return false;
-      if (pickerType && product.product_type !== pickerType) return false;
       if (!needle) return true;
-      return `${product.part_number} ${product.description} ${product.product_family} ${product.product_type}`
+      return `${product.part_number} ${product.description} ${product.product_name}`
         .toLowerCase()
         .includes(needle);
     });
-  }, [catalog, pickerQuery, pickerFamily, pickerType]);
+  }, [catalog, pickerQuery]);
 
   const allVisiblePicked = pickerProducts.length > 0 && pickerProducts.every(product => picked.includes(product.part_number));
 
@@ -333,16 +319,6 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     });
   }
 
-  const familyFilterChips = useMemo(
-    () => families.map(family => ({ id: family, label: family })),
-    [families],
-  );
-
-  const visibleProducts = useMemo(() => {
-    if (!productFamilyFilters.length) return products;
-    return products.filter(product => productFamilyFilters.includes(product.product_family));
-  }, [products, productFamilyFilters]);
-
   const productColumns = useMemo<ExplorerColumn<Product>[]>(() => [
     {
       id: "part",
@@ -351,22 +327,16 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       render: row => <strong className="inv-explorer__name">{row.part_number}</strong>,
     },
     {
+      id: "product_name",
+      label: "Product name",
+      sortValue: row => row.product_name,
+      render: row => row.product_name || "—",
+    },
+    {
       id: "description",
       label: "Description",
       sortValue: row => row.description || "",
-      render: row => row.description || "—",
-    },
-    {
-      id: "family",
-      label: "Family",
-      sortValue: row => row.product_family || "",
-      render: row => row.product_family || "—",
-    },
-    {
-      id: "type",
-      label: "Type",
-      sortValue: row => row.product_type || "",
-      render: row => row.product_type || "—",
+      render: row => <>{row.description || "—"}{row.barcodes?.map(label => <div key={label.barcode}>{label.barcode} · {label.pieces} pcs</div>)}</>,
     },
     {
       id: "expected",
@@ -486,7 +456,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         </div>
         <div className="inv-actions">
           <button type="button" className="inv-secondary" onClick={() => setImportOpen(value => !value)}>
-            {importOpen ? "Hide import" : "Import AP+"}
+            {importOpen ? "Hide import" : "Import products"}
           </button>
           <button type="button" className="inv-primary" onClick={startAddProduct}>
             Add product
@@ -496,8 +466,8 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
 
       {importOpen && (
         <div className="inv-create">
-          <h3>Import an AP+ report</h3>
-          <p className="inv-muted">Use the first sheet of an .xlsx file. The header row needs a part number column, plus description, product family, product type, and on-hand quantity when you have them.</p>
+          <h3>Import products or AP+ stock</h3>
+          <p className="inv-muted">Use the first sheet of an .xlsx file. For Zebra scans, use Barcode, Product Name, Description, Part Number and Pieces. Use one row per barcode. Enter 1 for a single tire and the bundle size for a pack. Format barcodes and part numbers as text. Import AP+ on-hand quantities separately.</p>
           <form onSubmit={importFile}>
             <label>Excel file<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required/></label>
             <button className="inv-primary" type="submit" disabled={busy}>Import</button>
@@ -506,18 +476,14 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       )}
 
       <DataExplorer
-        rows={visibleProducts}
+        rows={products}
         columns={productColumns}
         rowId={row => row.part_number}
-        searchPlaceholder="Filter products by part, description, family, or type"
-        searchText={row => `${row.part_number} ${row.description} ${row.product_family} ${row.product_type}`}
+        searchPlaceholder="Filter products by part, name, description or barcode"
+        searchText={row => `${row.part_number} ${row.barcodes?.map(b => b.barcode).join(" ") || ""} ${row.description} ${row.product_name}`}
         selectedId={addingProduct ? null : selectedPart}
         onSelect={selectProduct}
         detailTitle={row => row.part_number}
-        filterChips={familyFilterChips}
-        activeFilters={productFamilyFilters}
-        onToggleFilter={id => setProductFamilyFilters(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])}
-        onClearFilters={() => setProductFamilyFilters([])}
         emptyMessage="No products match the current filters."
         showDetail={false}
       />
@@ -528,40 +494,43 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
             <h3>{addingProduct ? "Add product" : "Update part"}</h3>
             <p className="inv-muted">
               {addingProduct
-                ? "Create a new product record."
-                : `Editing ${selectedPart}. Save to update description, family, type, and expected quantity.`}
+                ? "Use the same part number for single tires and bundles. Each barcode needs its own entry."
+                : `Editing ${selectedPart}. Save to update product name, description and expected quantity.`}
             </p>
           </header>
           <div className="inv-explorer__detail-body">
             <form className="inv-product-form" onSubmit={saveProduct}>
-              <label>
-                Part number
-                <input
-                  value={draftPart}
-                  onChange={event => setDraftPart(event.target.value)}
-                  required
-                  readOnly={!addingProduct}
-                  aria-readonly={!addingProduct}
-                />
+              {addingProduct && <>
+                <label>Barcode
+                  <input name="barcode" autoFocus required maxLength={80} autoComplete="off"
+                    onKeyDown={event => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.currentTarget.form?.querySelector<HTMLInputElement>('[name="product_name"]')?.focus();
+                      }
+                    }}/>
+                </label>
+              </>}
+              <label>Product name
+                <input name="product_name" value={draftName} onChange={event => setDraftName(event.target.value)} required maxLength={160}/>
               </label>
-              <label>
-                Description
-                <input value={draftDescription} onChange={event => setDraftDescription(event.target.value)}/>
+              <label>Description
+                <input value={draftDescription} required={addingProduct} maxLength={400} onChange={event => setDraftDescription(event.target.value)}/>
               </label>
-              <label>
-                Product family
-                <input value={draftFamily} onChange={event => setDraftFamily(event.target.value)} list="inv-product-families"/>
+              <label>Part number
+                <input value={draftPart} onChange={event => setDraftPart(event.target.value)} required maxLength={64} readOnly={!addingProduct}/>
               </label>
-              <label>
-                Product type
-                <input value={draftType} onChange={event => setDraftType(event.target.value)} list="inv-product-types"/>
-              </label>
-              <label>
-                Expected quantity
-                <input value={draftExpected} onChange={event => setDraftExpected(event.target.value)} inputMode="numeric"/>
-              </label>
-              <datalist id="inv-product-families">{families.map(family => <option key={family} value={family}/>)}</datalist>
-              <datalist id="inv-product-types">{types.map(type => <option key={type} value={type}/>)}</datalist>
+              {addingProduct ? (
+                <label>Pieces
+                  <input name="pieces" type="number" min={1} max={10000000} step={1} defaultValue={1} inputMode="numeric" required/>
+                  <small>Enter 1 for a single tire or the number of tires in a bundle.</small>
+                </label>
+              ) : <>
+                <label>
+                  Expected quantity
+                  <input value={draftExpected} onChange={event => setDraftExpected(event.target.value)} inputMode="numeric"/>
+                </label>
+              </>}
               <div className="inv-actions">
                 <button className="inv-primary" type="submit" disabled={busy}>
                   {addingProduct ? "Create product" : "Save changes"}
@@ -586,7 +555,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
           <p className="inv-muted">Search, filter, and open a list to inspect status, AP+ expected quantities, and locked SKUs.</p>
         </div>
         <button type="button" className="inv-primary" onClick={() => setCreateOpen(value => !value)}>
-          {createOpen ? "Hide create form" : "Create draft"}
+          {createOpen ? "Hide create form" : "Create list"}
         </button>
       </div>
 
@@ -608,22 +577,8 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                   <input
                     value={pickerQuery}
                     onChange={event => setPickerQuery(event.target.value)}
-                    placeholder="Part number or description"
+                    placeholder="Part number, product name or description"
                   />
-                </label>
-                <label>
-                  Family
-                  <select value={pickerFamily} onChange={event => setPickerFamily(event.target.value)}>
-                    <option value="">Any family</option>
-                    {families.map(family => <option key={family} value={family}>{family}</option>)}
-                  </select>
-                </label>
-                <label>
-                  Type
-                  <select value={pickerType} onChange={event => setPickerType(event.target.value)}>
-                    <option value="">Any type</option>
-                    {types.map(type => <option key={type} value={type}>{type}</option>)}
-                  </select>
                 </label>
               </div>
 
@@ -656,8 +611,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                       </th>
                       <th>Part</th>
                       <th>Description</th>
-                      <th>Family</th>
-                      <th>Type</th>
+                      <th>Product name</th>
                       <th>Expected</th>
                     </tr>
                   </thead>
@@ -680,15 +634,14 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                           </td>
                           <td><strong>{product.part_number}</strong></td>
                           <td>{product.description || "—"}</td>
-                          <td>{product.product_family || "—"}</td>
-                          <td>{product.product_type || "—"}</td>
+                          <td>{product.product_name || "—"}</td>
                           <td>{product.expected_qty ?? 0}</td>
                         </tr>
                       );
                     })}
                     {pickerProducts.length === 0 && (
                       <tr>
-                        <td colSpan={6}>{catalog.length ? "No products match these filters." : "No products in the catalog yet. Import an AP+ report first."}</td>
+                        <td colSpan={5}>{catalog.length ? "No products match these filters." : "No products in the catalog yet. Import an AP+ report first."}</td>
                       </tr>
                     )}
                   </tbody>
@@ -697,7 +650,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
             </div>
 
             <button className="inv-primary" type="submit" disabled={busy || !picked.length || !listName.trim()}>
-              Create draft{picked.length ? ` (${picked.length})` : ""}
+              Create list{picked.length ? ` (${picked.length})` : ""}
             </button>
           </form>
         </div>

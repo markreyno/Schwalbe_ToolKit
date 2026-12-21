@@ -1,5 +1,6 @@
 import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { registerFreight } from './freight';
 import { registerRemoteAccess } from './remoteAccess';
 import { registerAdmin } from './adminHost';
@@ -51,6 +52,22 @@ app.whenReady().then(async () => {
   const command = app.isPackaged ? path.join(process.resourcesPath, 'python', 'toolkit-backend.exe') : (process.env.PYTHON_PATH || 'python');
   bridge = new PythonBridge(command, app.isPackaged ? [] : ['-u', path.join(__dirname, '../python/main.py')], () => {
     mainWindow?.webContents.send('toolkit:backend-failed');
+  });
+  ipcMain.handle('toolkit:inventory-session', async event => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Untrusted tool request.');
+    const apiBase = 'http://127.0.0.1:8080';
+    try {
+      const key = await readFile(path.join(app.getPath('home'), '.schwalbe-toolkit', 'inventory.key'), 'utf8');
+      const response = await fetch(apiBase + '/api/auth/desktop-session', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { 'X-Desktop-Key': key.trim() },
+      });
+      if (!response.ok) return null;
+      const { token, user } = await response.json();
+      return user?.role === 'admin' && token ? { apiBase, token, user } : null;
+    } catch {
+      return null;
+    }
   });
   ipcMain.handle('toolkit:request', (event, operation: Operation, sessionId?: string) => {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Untrusted tool request.');

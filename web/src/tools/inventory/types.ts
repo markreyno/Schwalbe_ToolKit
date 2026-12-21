@@ -33,10 +33,10 @@ export type LocationRecord = {
 };
 
 export type Product = {
+  barcodes?: { barcode: string; product_name: string; pieces: number }[];
   part_number: string;
   description: string;
-  product_family: string;
-  product_type: string;
+  product_name: string;
   expected_qty?: number;
 };
 
