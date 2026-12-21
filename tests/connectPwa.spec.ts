@@ -121,4 +121,29 @@ test.describe('Connect PWA server', () => {
     expect(data).toHaveProperty('freightReachable');
     expect(data).toHaveProperty('palletvisionReachable');
   });
+
+  test('hub status API is loopback-only and returns desktop Connect PWA state', async () => {
+    const resp = await hubFetch(`${baseUrl}/api/hub`);
+    expect(resp.ok).toBe(true);
+    const data = await resp.json();
+    expect(data.running).toBe(true);
+    expect(data.port).toBe(CONNECT_PWA_PORT);
+    expect(data).toHaveProperty('qrUrl');
+    expect(data).toHaveProperty('phoneTls');
+    expect(data).toHaveProperty('devices');
+    expect(data.reachability).toEqual(expect.objectContaining({ freight: expect.any(Boolean), palletvision: expect.any(Boolean) }));
+
+    let status = 0;
+    let text = '';
+    const req = { method: 'GET', url: '/api/hub', headers: {}, socket: { remoteAddress: '192.168.1.40' } } as http.IncomingMessage;
+    const res = {
+      headersSent: false,
+      writableEnded: false,
+      writeHead(code: number) { status = code; },
+      end(chunk: string) { text = chunk; }
+    } as http.ServerResponse;
+    await (server as unknown as { handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> }).handle(req, res);
+    expect(status).toBe(403);
+    expect(text).toContain('only available on this computer');
+  });
 });

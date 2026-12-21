@@ -50,7 +50,6 @@ function ShellLayout() {
     </div>
   );
 }
-
 function Shell() {
   return (
     <SidebarProvider>

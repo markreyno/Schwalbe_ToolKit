@@ -2,7 +2,9 @@
 
 The Connect PWA is a phone hub on port **48734** (HTTPS only) with links to Freight Pictures and PalletVision.
 
-## Desktop setup
+## Desktop and website setup
+
+Open **Connect PWA** in the desktop app or the website. The website reads the same live hub status from the desktop app, so keep the toolkit open.
 
 1. Open **Connect PWA** in the toolkit.
 2. Choose **Local network** or **Tailscale**.
