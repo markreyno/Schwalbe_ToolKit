@@ -117,7 +117,8 @@ def test_local_health_token_does_not_open_the_api(client: TestClient):
 
 def test_remote_auth_off_keeps_the_local_workspace_open(client: TestClient, monkeypatch):
     monkeypatch.delenv("TOOLKIT_REMOTE_AUTH", raising=False)
-    assert client.get("/api/tools").status_code == 200
+    assert client.get("/api/workspace").status_code == 200
+    assert client.get("/api/tools").status_code == 401
     assert client.get("/api/access/me").json() == {"authenticated": False}
     assert client.get("/api/admin/status").json()["remoteAuth"] is False
 
