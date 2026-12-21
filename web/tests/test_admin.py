@@ -161,7 +161,13 @@ def test_destructive_actions_require_confirmation_and_verification(client: TestC
     assert schedule.json()["hour"] == 2
 
 
-def test_database_changes_are_audited_without_secrets(client: TestClient, tmp_path):
+def test_database_changes_are_audited_without_secrets(client: TestClient, tmp_path, monkeypatch):
+    def probe(url: str) -> str | None:
+        if ":1/" in url:
+            return "The database did not accept that connection."
+        return None
+
+    monkeypatch.setattr("api.admin.probe_database", probe)
     sign_in(client)
     failed = client.post(
         "/api/admin/database/test",
