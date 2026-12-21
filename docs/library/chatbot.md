@@ -13,4 +13,4 @@ Talk with the Schwalbe chatbot from the chat box on every page. For now it alway
 ## Notes
 
 - There is no retrieval, model, or saved history yet.
-- The same chat box is on the website, including the sign-in page. Signing out clears the website conversation.
+- The same chat box is on the website after sign-in. Signing out clears the website conversation.

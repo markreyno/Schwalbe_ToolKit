@@ -1,6 +1,7 @@
 import { ArrowUpRight } from 'lucide-react';
 import { Outlet } from 'react-router-dom';
 import { AppSidebar } from './AppSidebar';
+import { ChatDock } from './ChatDock';
 import { SidebarProvider, useSidebar } from '../contexts/SidebarContext';
 
 function ShellLayout() {
@@ -20,6 +21,7 @@ function ShellLayout() {
           </span>
         </footer>
       </div>
+      <ChatDock />
     </div>
   );
 }

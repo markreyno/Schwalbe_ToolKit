@@ -57,6 +57,8 @@ export function ChatDock() {
     }
   }
 
+  if (!signedIn) return null;
+
   return (
     <div className="chat-dock">
       {open && (
