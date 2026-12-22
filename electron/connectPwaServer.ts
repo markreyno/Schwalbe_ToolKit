@@ -17,6 +17,10 @@ export const CONNECT_PWA_PORT = 48734;
 const FREIGHT_PORT = 48731;
 const PALLETVISION_PORT = 48732;
 
+function isLoopbackIP(ip: string) {
+  return ip === '::1' || ip.startsWith('127.');
+}
+
 type DeviceRecord = { id: string; userAgent: string; ip: string; lastSeen: string };
 
 export class ConnectPwaServer {
@@ -126,6 +130,15 @@ export class ConnectPwaServer {
     }
     await this.persist();
     await this.restartPhoneListener();
+  }
+
+  async applyHubAction(action: string, data?: { enabled?: boolean; address?: string; usePhoneHttps?: boolean }) {
+    if (action === 'setTailscale') await this.setTailscaleMode(data?.enabled);
+    else if (action === 'setManualAddress') await this.setManualAddress(data?.address);
+    else if (action === 'setPhoneUseHttps') await this.tlsManager.setPhoneUseHttps(!!data?.enabled || !!data?.usePhoneHttps);
+    else if (action === 'setAllowInsecureHttp') await this.tlsManager.setAllowInsecureHttp(!!data?.enabled);
+    else if (action === 'retryPhoneCertificate') await this.tlsManager.retryCertificate();
+    else if (action !== 'status') throw new Error('Unsupported action.');
   }
 
   private async persist() {
@@ -267,8 +280,33 @@ export class ConnectPwaServer {
       res.end('Access denied. Connect PWA only accepts connections from private networks. Your IP: ' + clientIP);
       return;
     }
-    this.touchDevice(req);
     const url = new URL(req.url || '/', 'http://local');
+    if (url.pathname === '/api/hub') {
+      if (!isLoopbackIP(clientIP)) {
+        res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ error: 'Connect PWA hub status is only available on this computer.' }));
+        return;
+      }
+      try {
+        if (req.method === 'POST') {
+          const body = await this.readJsonBody(req, 1024);
+          const action = typeof body?.action === 'string' ? body.action : 'status';
+          await this.applyHubAction(action, body?.data);
+        } else if (req.method !== 'GET') {
+          res.writeHead(405, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ error: 'Method not allowed.' }));
+          return;
+        }
+        const status = await this.status();
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(status));
+      } catch (e: any) {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ error: e?.message || 'Connect PWA could not complete that request.' }));
+      }
+      return;
+    }
+    this.touchDevice(req);
     if (req.method === 'GET' && url.pathname === '/api/status') {
       const reach = await this.reachability();
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });

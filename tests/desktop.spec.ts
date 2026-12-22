@@ -93,7 +93,7 @@ test('hub search and available tools are clear', async () => {
 
 test('picker water reminders persist and clear when watered', async () => {
   const page = await app.firstWindow();
-  await expect(page.locator('.sidebar').getByText('Picker water', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.nav-due-count')).toHaveCount(0);
   await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Picker Water Scheduler' }) }).getByRole('link').click();
   await page.getByLabel('Picker name').fill('Forklift A');
   await page.getByLabel('Water every (days)').fill('14');
@@ -211,16 +211,16 @@ test('raffle saves names across reload and restart, draws only current entries, 
   }
   await page.getByRole('link', { name: 'All tools', exact: true }).click();
   await openRaffle();
-  await expect(page.getByRole('listitem')).toHaveCount(2);
+  await expect(page.locator('main').getByRole('listitem')).toHaveCount(2);
   await page.reload();
-  await expect(page.getByRole('listitem')).toHaveCount(2);
+  await expect(page.locator('main').getByRole('listitem')).toHaveCount(2);
   await app.close();
   const env: Record<string, string> = { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), TOOLKIT_TEST_DATA: testProfile };
   delete env.ELECTRON_RUN_AS_NODE;
   app = await electron.launch({ args: ['.'], env });
   page = await app.firstWindow();
   await openRaffle();
-  await expect(page.getByRole('listitem')).toHaveCount(2);
+  await expect(page.locator('main').getByRole('listitem')).toHaveCount(2);
   for (let i = 0; i < 5; i++) {
     await page.getByRole('button', { name: 'Raffle', exact: true }).click();
     await expect(page.locator('.raffle-winner')).toHaveText(/^(Alice|Bob)$/);
@@ -233,7 +233,7 @@ test('raffle saves names across reload and restart, draws only current entries, 
   await page.getByRole('button', { name: 'Remove Bob', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Raffle', exact: true })).toBeDisabled();
   await page.reload();
-  await expect(page.getByRole('listitem')).toHaveCount(0);
+  await expect(page.locator('main').getByRole('listitem')).toHaveCount(0);
 });
 
 
@@ -266,23 +266,8 @@ test('alignment prints one diagnostic label without shipment inputs', async () =
   await expect(page.getByLabel('Total pallets')).toHaveValue('');
 });
 
-test('test notification demonstrates an overdue alert without changing schedules', async () => {
+test('tool hub does not offer a test notification control', async () => {
   const page = await app.firstWindow();
   await expect(page.getByRole('heading', { name: 'A place for every tool.' })).toBeVisible();
-  const before = await page.evaluate(() => localStorage.getItem('schwalbe-picker-water-v1'));
-  const testButton = page.getByRole('button', { name: 'Test notification', exact: true });
-  await testButton.click();
-  const demo = page.getByRole('alert');
-  await expect(demo).toContainText('DEMO NOTIFICATION');
-  await expect(demo).toContainText('1 picker needs water');
-  await expect(demo).toContainText('Watering overdue');
-  await testButton.click();
-  await expect(demo).toHaveCount(1);
-  await page.screenshot({ path: 'test-results/picker-test-notification.png' });
-  expect(await page.evaluate(() => localStorage.getItem('schwalbe-picker-water-v1'))).toBe(before);
-  await page.getByRole('button', { name: 'Dismiss test notification' }).click();
-  await expect(demo).toHaveCount(0);
-  await testButton.click();
-  await page.reload();
-  await expect(demo).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Test notification', exact: true })).toHaveCount(0);
 });

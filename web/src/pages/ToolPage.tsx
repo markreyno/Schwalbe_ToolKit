@@ -3,7 +3,9 @@ import { ArrowLeft } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { toolIcon } from '../icons';
+import { ConnectPwaPage } from '../tools/connectPwa/ConnectPwaPage';
 import { InventoryPage } from '../tools/inventory/InventoryPage';
+import { LibraryPage } from '../tools/library/LibraryPage';
 import type { SessionProfile, Tool } from '../types';
 
 export function ToolPage() {
@@ -34,6 +36,8 @@ export function ToolPage() {
   }
 
   if (tool.id === 'inventory') return <InventoryPage />;
+  if (tool.id === 'library') return <LibraryPage />;
+  if (tool.id === 'connect-pwa') return <ConnectPwaPage />;
 
   const Icon = toolIcon(tool.icon);
   return (

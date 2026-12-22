@@ -2,6 +2,8 @@
 
 A local desktop tool hub built with Electron, React, TypeScript, TanStack Router, and TanStack Query. Python implements both the counter and pallet label logic. Electron connects the Python-generated labels to OS-installed printer drivers.
 
+**UI and branding:** see [`docs/DESIGN_LANGUAGE.md`](docs/DESIGN_LANGUAGE.md). Agents and contributors must follow [`AGENTS.md`](AGENTS.md) when adding or changing pages.
+
 ## Run the desktop app
 
 Download and run the latest **Schwalbe-ToolKit-Setup** installer from [GitHub Releases](https://github.com/markreyno/Schwalbe_ToolKit/releases/latest). It installs the app and bundled Python backend, and creates a desktop shortcut. No separate Python installation is required.
@@ -21,7 +23,7 @@ If Python is not on PATH, set `$env:PYTHON_PATH` to its executable before runnin
 
 The tool hub is also a React website in `web/`. It keeps the desktop hub layout. A FastAPI service reads and writes PostgreSQL: tool names, descriptions, welcome copy, and the test notification. PostgreSQL runs in Docker. The site opens on a sign-in page. Employees and administrators use that same page, and the account decides which tools appear. Administrators also see Connect PWA, PalletVision Data Collector, and Administration.
 
-Inventory Management is one of those tools. Opening it shows the same screen as the desktop tool: connect to the inventory server, then scan, count, and review. The other tools still run in the desktop app.
+Inventory Management, Library, and Connect PWA open in the browser with the same information as the desktop tools. Library shows the same guides. Connect PWA shows the live phone-hub status, QR code, reachability, and connected devices from the desktop app. The other tools still run in the desktop app.
 
 ```powershell
 cd web
@@ -130,3 +132,17 @@ Select a printer in Pallet Label Printer and click Print alignment test to submi
 Freight Pictures receives original-quality phone pictures over the local network while the toolkit is open. Select a parent folder, create shipments using company and shipped date, and scan the shipment QR or master link from iPhone or Android. Confirm one photo per pallet before Upload All. Shipments close after every file is verified on the desktop; Reupload reopens them to add pictures. Desktop and phone shipment selectors use dropdowns.
 
 The Electron host owns the LAN HTTP listener, filesystem writes, checksums, and QR links for this tool. The existing Python-backed counter and printer tools retain their current architecture. See [FREIGHT_PICTURES.md](FREIGHT_PICTURES.md) for network setup and upload behavior.
+
+## Inventory Management
+
+Inventory for WH1 BS, WH1 OS, WH2 BS, and WH2 OS lives in one PostgreSQL database. The desktop tool and the website served by the inventory service both use it. See the in-app Library guide for scanning, AP+ imports, blind counts, recounts, and approval.
+
+```powershell
+pip install -r python/requirements.txt
+$env:DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@db-host:5432/schwalbe_inventory"
+$env:INVENTORY_SECRET = "a-long-random-string"
+$env:INVENTORY_ADMIN_PASSWORD = "change-this-password"
+python python/run_inventory.py
+```
+
+Open that address in a browser, or enter it in Inventory Management on the desktop. `INVENTORY_DEV=1` supplies a local secret and the password `schwalbe-dev` when those two values are omitted. Do not use development mode on the warehouse network.

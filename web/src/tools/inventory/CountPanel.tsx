@@ -1,3 +1,4 @@
+import { ProductScanner, type ProductLabel } from "../../../../shared/ProductScanner";
 import { FormEvent, useEffect, useState } from "react";
 import { postEntry, request, uuid } from "./api";
 import { Banners, useAction } from "./feedback";
@@ -22,6 +23,7 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
   const [active, setActive] = useState<CountList | null>(null);
   const [area, setArea] = useState<AreaCode>("WH1_BS");
   const [barcode, setBarcode] = useState("");
+  const [pending, setPending] = useState(false);
   const [location, setLocation] = useState<LocationRecord | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
 
@@ -55,6 +57,7 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
     event.preventDefault();
     void run(async () => {
       const found = await request<LocationRecord>(session, "/api/locations/scan", { method: "POST", json: { barcode, area } });
+      setPending(false);
       setLocation(found);
       setLines([{ part_number: active?.items?.[0]?.part_number || "", quantity: "", pallet_key: "" }]);
       setBarcode("");
@@ -64,7 +67,7 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!active || !location || !team) return;
+    if (pending || !active || !location || !team) return;
     void run(async () => {
       const kind = location.storage === "pallet" ? "pallet" : "loose";
       const payload = lines.filter(line => line.part_number && line.quantity.trim() !== "").map(line => ({
@@ -89,6 +92,14 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
       await postEntry(session, active.id, { ...team, idempotency_key: uuid(), lines: [{ part_number: partNumber, quantity: 0, kind: "unfound" }] });
       setActive(await request<CountList>(session, `/api/count-lists/${active.id}`));
       setNotice(`${partNumber} recorded as not found.`);
+    });
+  }
+
+  function lockPart(partNumber: string) {
+    if (!active) return;
+    void run(async () => {
+      setActive(await request<CountList>(session, `/api/count-lists/${active.id}/lock`, { method: "POST", json: { part_number: partNumber } }));
+      setNotice(`${partNumber} is locked. Later AP+ updates will keep this confirmed quantity.`);
     });
   }
 
@@ -118,10 +129,10 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
     <section className="inv-panel">
       <button type="button" className="inv-link" onClick={() => { setActive(null); setLocation(null); }}>All open lists</button>
       <h2>{active.name}</h2>
-      <p className="inv-muted">{active.show_expected ? "Expected quantities are visible on this list." : "Expected quantities are hidden so the count stays unbiased."} {active.totals?.counted ?? 0} of {active.totals?.parts ?? 0} parts have a count.</p>
+      <p className="inv-muted">{active.show_expected ? "Expected quantities are visible on this list. Lock a SKU when the counted quantity matches the expected quantity. Locked SKUs keep that AP+ number if the list is updated later." : "Expected quantities are hidden so the count stays unbiased."} {active.totals?.counted ?? 0} of {active.totals?.parts ?? 0} parts have a count.</p>
       <div className="inv-table-wrap"><table>
         <thead><tr><th>Part</th><th>Description</th><th>Counted</th>{active.show_expected && <th>Expected</th>}<th></th></tr></thead>
-        <tbody>{(active.items || []).map(item => <tr key={item.part_number}><td>{item.part_number}</td><td>{item.description}</td><td>{item.counted ? item.actual_qty : "Not counted"}</td>{active.show_expected && <td>{item.expected_qty}</td>}<td>{!item.counted && <button type="button" className="inv-secondary" onClick={() => markMissing(item.part_number)}>Not found</button>}</td></tr>)}</tbody>
+        <tbody>{(active.items || []).map(item => <tr key={item.part_number}><td>{item.part_number}</td><td>{item.description}</td><td>{item.counted ? item.actual_qty : "Not counted"}</td>{active.show_expected && <td>{item.expected_qty}</td>}<td className="inv-row-actions">{item.locked ? <span className="inv-status inv-status--approved">Locked</span> : item.can_lock ? <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockPart(item.part_number)}>Lock SKU</button> : !item.counted ? <button type="button" className="inv-secondary" onClick={() => markMissing(item.part_number)}>Not found</button> : null}</td></tr>)}</tbody>
       </table></div>
       <div className="inv-areas" role="group" aria-label="Warehouse area">
         {AREAS.map(item => <button type="button" key={item.code} className={area === item.code ? "selected" : ""} aria-pressed={area === item.code} onClick={() => setArea(item.code)}>{item.label}<small>{item.hint}</small></button>)}
@@ -130,6 +141,20 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
         <label>Location barcode<input value={barcode} onChange={event => setBarcode(event.target.value)} autoComplete="off" required/></label>
         <button className="inv-primary" type="submit" disabled={busy}>Scan location</button>
       </form>
+      {location && <ProductScanner key={location.id} disabled={busy} onPending={setPending}
+        lookup={code => request<ProductLabel>(session, `/api/products/scan?barcode=${encodeURIComponent(code)}`)}
+        apply={label => {
+          const part = label.part_number;
+          const item = active.items?.find(row => row.part_number === part);
+          if (!item) throw new Error("This part is not on the selected list.");
+          if (item.locked) throw new Error("This part is locked.");
+          setLines(rows => {
+            const index = rows.map(row => row.part_number).lastIndexOf(part);
+            const target = index >= 0 ? index : rows.findIndex(row => !row.quantity && !row.pallet_key);
+            if (target < 0) return [...rows, { part_number: part, quantity: String(label.pieces), pallet_key: "" }];
+            return rows.map((row, i) => i === target ? { ...row, part_number: part, quantity: String(Number(row.quantity) + label.pieces) } : row);
+          });
+        }} />}
       {location && <form onSubmit={submit}>
         <h2>{location.area_label} · {location.barcode}</h2>
         {lines.map((line, index) => <div className="inv-line" key={index}>
@@ -140,7 +165,7 @@ export function CountPanel({ session, onUnauthorized }: { session: Session; onUn
         </div>)}
         <div className="inv-actions">
           <button type="button" className="inv-secondary" onClick={() => setLines(current => [...current, { part_number: active.items?.[0]?.part_number || "", quantity: "", pallet_key: "" }])}>Add {location.storage === "pallet" ? "pallet" : "part"}</button>
-          <button className="inv-primary" type="submit" disabled={busy}>Submit location count</button>
+          <button className="inv-primary" type="submit" disabled={busy || pending}>Submit location count</button>
         </div>
       </form>}
     </section>

@@ -1,5 +1,17 @@
 import type { ReactNode } from 'react';
 
+function isTableRow(line: string) {
+  return line.trim().startsWith('|') && line.trim().endsWith('|');
+}
+
+function isTableSeparator(line: string) {
+  return /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line.trim());
+}
+
+function splitTableRow(line: string) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+}
+
 function inline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
@@ -38,6 +50,19 @@ export function MarkdownBody({ source }: { source: string }) {
     if (line.startsWith('### ')) { blocks.push(<h3 key={`h3-${i}`}>{inline(line.slice(4))}</h3>); i++; continue; }
     if (line.startsWith('## ')) { blocks.push(<h2 key={`h2-${i}`}>{inline(line.slice(3))}</h2>); i++; continue; }
     if (line.startsWith('# ')) { blocks.push(<h1 key={`h1-${i}`}>{inline(line.slice(2))}</h1>); i++; continue; }
+    if (isTableRow(line) && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const headers = splitTableRow(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && isTableRow(lines[i])) { rows.push(splitTableRow(lines[i])); i++; }
+      blocks.push(
+        <table key={`table-${i}`}>
+          <thead><tr>{headers.map((cell, index) => <th key={index}>{inline(cell)}</th>)}</tr></thead>
+          <tbody>{rows.map((row, rowIndex) => <tr key={rowIndex}>{headers.map((_, cellIndex) => <td key={cellIndex}>{inline(row[cellIndex] ?? '')}</td>)}</tr>)}</tbody>
+        </table>
+      );
+      continue;
+    }
     if (/^[-*] /.test(line)) {
       const items: ReactNode[] = [];
       while (i < lines.length && /^[-*] /.test(lines[i])) { items.push(<li key={`li-${i}`}>{inline(lines[i].slice(2))}</li>); i++; }
@@ -52,7 +77,7 @@ export function MarkdownBody({ source }: { source: string }) {
     }
     const para: string[] = [line];
     i++;
-    while (i < lines.length && lines[i].trim() && !lines[i].startsWith('#') && !/^[-*] /.test(lines[i]) && !/^\d+\. /.test(lines[i]) && !lines[i].startsWith('```')) {
+    while (i < lines.length && lines[i].trim() && !lines[i].startsWith('#') && !/^[-*] /.test(lines[i]) && !/^\d+\. /.test(lines[i]) && !lines[i].startsWith('```') && !isTableRow(lines[i])) {
       para.push(lines[i]);
       i++;
     }

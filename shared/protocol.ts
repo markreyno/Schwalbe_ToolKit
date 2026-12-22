@@ -5,6 +5,7 @@ export type { RemoteAccessState };
 export type CounterSession = { sessionId: string; value: number };
 export type Operation = 'counter.open' | 'counter.increment' | 'counter.close' | 'pallet.prepare' | 'pallet.preview' | 'pallet.alignment';
 export interface ToolkitAPI {
+  inventorySession: () => Promise<import('../src/tools/inventory/types').Session | null>;
   freight(action: 'status' | 'choose' | 'create' | 'reupload' | 'open' | 'setTailscale' | 'setAllowInsecureHttp' | 'retryPhoneCertificate' | 'setSubfolder', data?: { company?: string; date?: string; id?: string; enabled?: boolean; subfolder?: string }): Promise<FreightState>;
   palletvision(action: 'status' | 'choose' | 'open' | 'setTailscale' | 'setAllowInsecureHttp' | 'retryPhoneCertificate' | 'update' | 'import' | 'selectVideo', data?: { id?: string; enabled?: boolean; videoPath?: string; heightInches?: number; widthInches?: number; lengthInches?: number; notes?: string; referenceId?: string; updates?: { heightInches?: number; widthInches?: number; lengthInches?: number; device?: string; notes?: string; annotationsReviewed?: boolean } }): Promise<PalletVisionState & { videoPath?: string | null }>;
   connectPwa(action: 'status' | 'setTailscale' | 'setManualAddress' | 'setPhoneUseHttps' | 'setAllowInsecureHttp' | 'retryPhoneCertificate', data?: { enabled?: boolean; address?: string; usePhoneHttps?: boolean }): Promise<ConnectPwaState>;
