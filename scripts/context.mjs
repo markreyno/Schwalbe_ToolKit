@@ -12,7 +12,7 @@ const areas = [
   {
     id: 'hub',
     blurb: 'Desktop shell, tool cards, and routes. Hash history so packaged files can navigate.',
-    read: ['src/app/router.tsx', 'src/app/toolRegistry.ts', 'src/pages/ToolHub.tsx', 'src/components/*.tsx', 'src/main.tsx', 'electron/main.ts', 'electron/preload.ts'],
+    read: ['src/app/router.tsx', 'src/app/toolRegistry.ts', 'src/pages/ToolHub.tsx', 'src/components/*.tsx', 'src/contexts/*.tsx', 'src/main.tsx', 'electron/main.ts', 'electron/preload.ts'],
     markup: ['src/styles.css'],
     tests: ['tests/desktop.spec.ts', 'tests/desktopCollapsibleSections.spec.ts']
   },
@@ -62,23 +62,24 @@ const areas = [
   },
   {
     id: 'connect-pwa',
-    blurb: 'Phone hub that links Freight Pictures and PalletVision. Phone UI is static HTML and JS, not React.',
-    read: ['src/tools/connectPwa/ConnectPwaPage.tsx', 'electron/connectPwa.ts', 'electron/connectPwaServer.ts', 'electron/connectPwa/*.ts', 'electron/connectPwa/*.js', 'electron/phoneHubNav.js', 'electron/toolPhoneUrls.ts'],
+    blurb: 'Phone hub that links Freight Pictures and PalletVision. The website page reads the desktop hub. Phone UI is static HTML and JS, not React.',
+    read: ['src/tools/connectPwa/ConnectPwaPage.tsx', 'electron/connectPwa.ts', 'electron/connectPwaServer.ts', 'electron/connectPwa/*.ts', 'electron/connectPwa/*.js', 'electron/phoneHubNav.js', 'electron/toolPhoneUrls.ts', 'web/src/tools/connectPwa/*', 'web/api/connect_pwa.py'],
     markup: ['electron/connectPwa/*.html', 'electron/connectPwa/*.css'],
     tests: ['tests/connectPwa*.spec.ts', 'tests/phoneHubNav.spec.ts', 'tests/toolPhoneUrls.spec.ts'],
     docs: ['docs/library/connect-pwa.md']
   },
   {
     id: 'library',
-    blurb: 'In-app guides rendered from docs/library. Edit the guide, not the renderer, for copy changes.',
-    read: ['src/tools/library/LibraryPage.tsx', 'src/tools/library/libraryManifest.ts', 'src/tools/library/renderMarkdown.tsx'],
+    blurb: 'In-app guides rendered from docs/library. The website has its own copy of the same screens. Edit the guide, not the renderer, for copy changes.',
+    read: ['src/tools/library/LibraryPage.tsx', 'src/tools/library/libraryManifest.ts', 'src/tools/library/renderMarkdown.tsx', 'web/src/tools/library/*'],
     docs: ['docs/library/*.md']
   },
   {
     id: 'inventory',
-    blurb: 'Desktop card is a placeholder. The working inventory UI is the website under web/src/tools/inventory.',
-    read: ['src/tools/inventory/InventoryPage.tsx', 'web/src/tools/inventory/*.tsx', 'web/src/tools/inventory/*.ts'],
-    docs: []
+    blurb: 'Desktop and website share the inventory screens. Python under python/inventory owns the count, catalog, and scan logic.',
+    read: ['src/tools/inventory/*', 'web/src/tools/inventory/*', 'python/inventory/*.py', 'python/run_inventory.py', 'shared/ProductScanner.tsx'],
+    tests: ['python/tests/test_inventory.py'],
+    docs: ['docs/library/inventory.md']
   },
   {
     id: 'admin',
@@ -104,7 +105,8 @@ const areas = [
   {
     id: 'web',
     blurb: 'Website and FastAPI catalog. Separate from the Electron window. PostgreSQL via DATABASE_URL or the web/ Docker compose.',
-    read: ['web/api/*.py', 'web/src/*.ts', 'web/src/*.tsx', 'web/src/components/*', 'web/src/pages/*', 'web/src/tools/inventory/*'],
+    read: ['web/api/*.py', 'web/src/*.ts', 'web/src/*.tsx', 'web/src/components/*', 'web/src/contexts/*', 'web/src/pages/*', 'web/src/tools/inventory/*', 'web/src/tools/library/*', 'web/src/tools/connectPwa/*'],
+    markup: ['web/src/styles.css'],
     tests: ['web/tests/*.py']
   },
   {
