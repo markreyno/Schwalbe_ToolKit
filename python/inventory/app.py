@@ -29,13 +29,6 @@ class LoginIn(BaseModel):
     password: str
 
 
-class HubSessionIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    email: str
-    role: Literal["admin", "employee"]
-    display_name: str = ""
-
-
 class UserIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str
@@ -176,7 +169,7 @@ def _enable_sqlite_fk(engine):
         cursor.close()
 
 
-def create_app(settings, engine=None):
+def create_app(settings, engine=None, *, standalone=False):
     if engine is None:
         from sqlalchemy import create_engine
         if not settings.database_url.startswith("postgresql+psycopg://"):
@@ -202,7 +195,8 @@ def create_app(settings, engine=None):
         db.info["iterations"] = settings.iterations
         return db
 
-    service.seed_admin(open_session, settings)
+    if standalone:
+        service.seed_admin(open_session, settings)
     app = FastAPI(title="Schwalbe Inventory", version="1.0.0")
     app.state.settings = settings
     app.state.engine = engine
@@ -241,12 +235,32 @@ def create_app(settings, engine=None):
             db.close()
 
     def current_user(request: Request, db=Depends(get_db), authorization: Optional[str] = Header(default=None)):
+        if not standalone and request.headers.get("x-inventory-key"):
+            from urllib.parse import unquote
+            key = getattr(app.state, "web_key", "")
+            if (not key or not request.client or request.client.host != "127.0.0.1"
+                    or request.headers.get("origin")
+                    or not secrets.compare_digest(key.encode(), request.headers["x-inventory-key"].encode())):
+                raise ApiError(403, "Invalid website connection.")
+            # Only the website supplies the authenticated identity and current role.
+            identity = hashlib.sha256(request.headers["x-inventory-subject"].encode()).hexdigest()[:32]
+            role = request.headers["x-inventory-role"]
+            name = unquote(request.headers["x-inventory-name"])[:80]
+            user = service.ensure_hub_user(db, f"emp-{identity}@localhost", role, settings, name)
+            user.role = role
+            user.display_name = name
+            return user
         if not authorization or not authorization.lower().startswith("bearer "):
             raise ApiError(401, "Sign in again.")
         user_id = read_user_id(authorization.split(" ", 1)[1].strip(), request.app.state.settings.secret)
         user = db.get(User, user_id)
         if user is None or not user.active:
             raise ApiError(401, "Sign in again.")
+        if not standalone:
+            key = getattr(app.state, "desktop_key", "")
+            identity = hashlib.sha256(key.encode()).hexdigest()[:24]
+            if not key or user.username != f"desktop-admin-{identity}":
+                raise ApiError(401, "Sign in through the toolkit.")
         return user
 
     def admin_user(user: User = Depends(current_user)):
@@ -287,42 +301,28 @@ def create_app(settings, engine=None):
         db.commit()
         return {"token": make_token(user.id, settings.secret), "user": service.user_payload(user)}
 
-    @app.post("/api/auth/login")
-    def login(body: LoginIn, request: Request, db=Depends(get_db)):
-        user = service.authenticate(db, body.username, body.password, request.app.state.settings)
-        token = make_token(user.id, request.app.state.settings.secret)
-        return {"token": token, "user": service.user_payload(user)}
-
-    @app.post("/api/auth/hub-session")
-    def hub_session(body: HubSessionIn, request: Request, db=Depends(get_db)):
-        if not request.app.state.settings.dev:
-            raise ApiError(403, "Website hub linking is only available in development mode.")
-        user = service.ensure_hub_user(
-            db,
-            body.email,
-            body.role,
-            request.app.state.settings,
-            body.display_name,
-        )
-        db.commit()
-        token = make_token(user.id, request.app.state.settings.secret)
-        return {"token": token, "user": service.user_payload(user)}
-
     @app.get("/api/auth/me")
     def me(user: User = Depends(current_user)):
         return service.user_payload(user)
 
-    @app.get("/api/users")
-    def users(_admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.list_users(db)
+    if standalone:
+        @app.post("/api/auth/login")
+        def login(body: LoginIn, request: Request, db=Depends(get_db)):
+            user = service.authenticate(db, body.username, body.password, request.app.state.settings)
+            token = make_token(user.id, request.app.state.settings.secret)
+            return {"token": token, "user": service.user_payload(user)}
 
-    @app.post("/api/users")
-    def post_user(body: UserIn, admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.create_user(db, admin, body.username, body.password, body.role, body.display_name)
+        @app.get("/api/users")
+        def users(_admin: User = Depends(admin_user), db=Depends(get_db)):
+            return service.list_users(db)
 
-    @app.patch("/api/users/{user_id}")
-    def patch_user(user_id: str, body: UserPatch, admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.update_user(db, admin, user_id, body.model_dump(exclude_unset=True))
+        @app.post("/api/users")
+        def post_user(body: UserIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+            return service.create_user(db, admin, body.username, body.password, body.role, body.display_name)
+
+        @app.patch("/api/users/{user_id}")
+        def patch_user(user_id: str, body: UserPatch, admin: User = Depends(admin_user), db=Depends(get_db)):
+            return service.update_user(db, admin, user_id, body.model_dump(exclude_unset=True))
 
     @app.post("/api/locations/scan")
     def scan(body: ScanIn, user: User = Depends(current_user), db=Depends(get_db)):
@@ -497,7 +497,7 @@ def create_app(settings, engine=None):
         return service.list_audit(db, limit, offset)
 
     static_dir = __import__("pathlib").Path(__file__).resolve().parent / "static"
-    if static_dir.exists():
+    if standalone and static_dir.exists():
         app.mount("/", InventoryWebsite(directory=static_dir, html=True), name="website")
     return app
 
@@ -517,6 +517,13 @@ def main():
     if settings.host == "127.0.0.1" and settings.port == 8080:
         directory = Path.home() / ".schwalbe-toolkit"
         directory.mkdir(mode=0o700, exist_ok=True)
+        web_file = directory / "inventory-web.key"
+        if not web_file.exists():
+            web_file.touch(mode=0o600, exist_ok=False)
+            web_file.write_text(secrets.token_hex(32), encoding="ascii")
+        web_key = web_file.read_text(encoding="ascii").strip()
+        if len(web_key) == 64:
+            app.state.web_key = web_key
         key_file = directory / "inventory.key"
         if not key_file.exists():
             key_file.touch(mode=0o600, exist_ok=False)

@@ -1,4 +1,9 @@
 import hmac
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+from fastapi.responses import Response
 import os
 import re
 import threading
@@ -22,6 +27,8 @@ ANNOUNCEMENT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 DIST = os.path.join(os.path.dirname(__file__), "..", "dist")
 DIST = os.path.abspath(DIST)
 MAX_BODY = 1024
+INVENTORY_LIMIT = 11 * 1024 * 1024
+INVENTORY_KEY = Path.home() / ".schwalbe-toolkit" / "inventory-web.key"
 ADMIN_BODY = 16384
 CONNECT_PWA_ACTIONS = {
     "status",
@@ -79,6 +86,8 @@ async def security_headers(request: Request, call_next):
     if request.method == "POST" and request.url.path.startswith("/api/"):
         length = request.headers.get("content-length")
         limit = ADMIN_BODY if request.url.path.startswith("/api/admin") else MAX_BODY
+        if request.url.path.startswith("/api/inventory/"):
+            limit = INVENTORY_LIMIT
         if length is not None and length.isdigit() and int(length) > limit:
             return JSONResponse({"error": "Request body is too large."}, status_code=413)
     denied = access_decision(request)
@@ -412,6 +421,38 @@ def admin_status(request: Request) -> dict:
         if identity is None or identity.role != "admin":
             raise HTTPException(403, "This action requires an administrator.")
     return {"ok": True, "remoteAuth": remote_auth_enabled()}
+
+
+@app.api_route("/api/inventory/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"])
+async def inventory(request: Request, path: str):
+    actor = signed_in(request)
+    if not re.fullmatch(r"auth/me|(?:audit|products|count-lists)(?:/[a-zA-Z0-9_-]+)*", path):
+        raise HTTPException(404, "Unknown inventory endpoint.")
+    if request.method != "GET" and not allows_write(request):
+        raise HTTPException(403, "Same-origin requests only.")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > INVENTORY_LIMIT:
+            raise HTTPException(413, "Request body is too large.")
+        body.extend(chunk)
+    try:
+        key = INVENTORY_KEY.read_text(encoding="ascii").strip()
+        if len(key) != 64:
+            raise OSError
+        headers = {
+            "x-inventory-key": key,
+            "x-inventory-subject": f"employee:{actor.employee_id}" if actor.employee_id else "email:" + quote(actor.email.lower()),
+            "x-inventory-name": quote(actor.email),
+            "x-inventory-role": actor.role,
+            "content-type": request.headers.get("content-type", "application/json"),
+        }
+        async with httpx.AsyncClient(trust_env=False, timeout=60) as client:
+            result = await client.request(request.method, f"http://127.0.0.1:8080/api/{path}",
+                                          headers=headers, params=request.query_params.multi_items(), content=bytes(body))
+    except (OSError, httpx.HTTPError):
+        raise HTTPException(503, "The inventory service is unavailable.")
+    headers = {k: result.headers[k] for k in ("content-type", "content-disposition") if k in result.headers}
+    return Response(result.content, status_code=result.status_code, headers=headers)
 
 
 app.include_router(admin_router)

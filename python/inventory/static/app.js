@@ -100,7 +100,7 @@ function render() {
     app.innerHTML = shell('<p class="muted">Inventory management requires an administrator account.</p>');
     return;
   }
-  const views = { products: productsView, lists: listsView, review: reviewView, audit: auditView, people: peopleView };
+  const views = { products: productsView, lists: listsView, review: reviewView, audit: auditView, administration: administrationView };
   const current = views[state.view] || productsView;
   app.innerHTML = shell(current());
   const focus = app.querySelector("[data-autofocus]");
@@ -110,11 +110,11 @@ function render() {
 function shell(content) {
   const admin = state.user.role === "admin";
   const tabs = [];
-  if (admin) tabs.push(["products", "Products"], ["lists", "Lists"], ["review", "Review"], ["audit", "Audit"], ["people", "People"]);
+  if (admin) tabs.push(["products", "Products"], ["lists", "Lists"], ["review", "Review"], ["audit", "Audit"]);
   return `<div class="shell">
     <header class="top">
       <div class="brand"><div class="mark" aria-hidden="true">S</div><div><p class="eyebrow">SCHWALBE</p><h1>Inventory</h1></div></div>
-      <div class="who"><strong>${esc(state.user.display_name)}</strong><div>${esc(state.user.role === "admin" ? "Administrator" : "Employee")}</div><button type="button" data-action="sign-out">Sign out</button></div>
+      <div class="who">${admin ? '<button type="button" data-action="view" data-view="administration">Administration</button>' : ''}<strong>${esc(state.user.display_name)}</strong><div>${esc(state.user.role === "admin" ? "Administrator" : "Employee")}</div><button type="button" data-action="sign-out">Sign out</button></div>
     </header>
     <nav aria-label="Inventory sections">${tabs.map(([id, label]) => `<button type="button" data-action="view" data-view="${id}" aria-pressed="${state.view === id}">${label}</button>`).join("")}</nav>
     ${banner()}
@@ -276,10 +276,10 @@ function auditView() {
   return `<section class="panel"><h2>Audit history</h2><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>What changed</th></tr></thead><tbody>${rows || `<tr><td colspan="4">No inventory changes yet.</td></tr>`}</tbody></table></div></section>`;
 }
 
-function peopleView() {
-  if (state.loading) return loadingPanel("People");
+function administrationView() {
+  if (state.loading) return loadingPanel("Inventory accounts");
   const rows = state.users.map((user) => `<tr><td>${esc(user.username)}</td><td>${esc(user.display_name)}</td><td>${esc(user.role)}</td><td>${user.active ? "Active" : "Inactive"}</td><td>${user.id === state.user.id ? "" : `<button type="button" class="secondary" data-action="toggle-user" data-id="${esc(user.id)}" data-active="${user.active ? "no" : "yes"}">${user.active ? "Deactivate" : "Activate"}</button>`}</td></tr>`).join("");
-  return `<section class="panel"><h2>People</h2><form data-form="user"><label>Username<input name="username" required></label><label>Display name<input name="display_name"></label><label>Password<input name="password" type="password" required minlength="8"></label><label>Role<select name="role"><option value="employee">Employee</option><option value="admin">Administrator</option></select></label><button class="primary" type="submit">Create account</button></form>
+  return `<section class="panel"><h2>Inventory accounts</h2><form data-form="user"><label>Username<input name="username" required></label><label>Display name<input name="display_name"></label><label>Password<input name="password" type="password" required minlength="8"></label><label>Role<select name="role"><option value="employee">Employee</option><option value="admin">Administrator</option></select></label><button class="primary" type="submit">Create account</button></form>
     <div class="table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
@@ -369,7 +369,7 @@ async function go(view) {
     if (view === "lists") { await loadOfficeLists(); }
     if (view === "review") await loadOfficeLists();
     if (view === "audit") state.audit = (await api("/api/audit?limit=100")).items;
-    if (view === "people") state.users = await api("/api/users");
+    if (view === "administration") state.users = await api("/api/users");
   } catch (error) { state.error = error.message; }
   state.busy = false;
   state.loading = false;

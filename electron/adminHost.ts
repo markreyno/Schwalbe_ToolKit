@@ -5,10 +5,9 @@ import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AdminView, ServiceSnapshot } from '../shared/admin';
 import { FASTAPI_PORT, redactSecrets } from './remoteAccessManager';
-import { buildDatabaseUrl, checkVerifier, composeArgs, confirmMatches, createVerifier, describeDatabase, expectedConfirm, localDatabaseUrl } from './adminControl';
+import { buildDatabaseUrl, composeArgs, confirmMatches, describeDatabase, expectedConfirm, localDatabaseUrl } from './adminControl';
 import { getHostControl, hostAdminToken } from './hostControl';
 
-type Session = { token: string; email: string; role: string; permissions: string[]; expiresAt: number };
 type ServiceName = 'postgres' | 'fastapi' | 'tunnel';
 type ServiceAction = 'start' | 'stop' | 'restart';
 
@@ -33,7 +32,7 @@ const emptyView = (): AdminView => ({
 
 export function registerAdmin(window: () => BrowserWindow | null) {
   const hostToken = hostAdminToken;
-  let session: Session | null = null;
+
   let logLines: string[] = [];
   const timer = setInterval(() => { void poll().catch(error => note(error instanceof Error ? error.message : 'Administration poll failed.')); }, 2000);
   app.on('before-quit', () => clearInterval(timer));
@@ -59,12 +58,18 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     };
   }
 
-  async function callApi(pathname: string, init?: { method?: string; body?: unknown; session?: boolean }) {
-    const headers: Record<string, string> = { accept: 'application/json', 'x-toolkit-host-admin': hostToken };
-    if (init?.session !== false && session && session.expiresAt > Date.now()) headers['x-toolkit-admin-session'] = session.token;
+  async function callApi(pathname: string, init?: { method?: string; body?: unknown }) {
+    let key = hostToken;
+    if (!getHostControl()?.controller.fastApiReady) {
+      if (app.isPackaged) throw new Error('Start the website server first.');
+      key = (await readFile(path.join(app.getPath('home'), '.schwalbe-toolkit', 'desktop-admin-key'), 'utf8')).trim();
+    }
+    const headers: Record<string, string> = {
+      accept: 'application/json', 'x-toolkit-host-admin': key, 'x-toolkit-desktop': '1',
+    };
     if (init?.body !== undefined) headers['content-type'] = 'application/json';
     const response = await fetch(`http://127.0.0.1:${FASTAPI_PORT}${pathname}`, {
-      method: init?.method ?? 'GET',
+      method: init?.method ?? 'GET', redirect: 'error',
       headers,
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined
     });
@@ -76,17 +81,6 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     return { ok: response.ok, status: response.status, body, cookie: response.headers.get('set-cookie') ?? '' };
   }
 
-  function rememberSession(cookie: string, body: unknown) {
-    const match = /toolkit_admin_session=([^;]+)/.exec(cookie);
-    const profile = body as { email?: string; role?: string; permissions?: string[] };
-    if (!match || !profile.email || !profile.role || !profile.permissions) throw new Error('The administrator sign-in did not start a session.');
-    session = { token: decodeURIComponent(match[1]), email: profile.email, role: profile.role, permissions: profile.permissions, expiresAt: Date.now() + 8 * 60 * 60 * 1000 };
-  }
-
-  function signedIn() {
-    return Boolean(session && session.expiresAt > Date.now());
-  }
-
   async function view(): Promise<AdminView> {
     const control = getHostControl();
     const next = emptyView();
@@ -94,17 +88,20 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     next.database = describeDatabase(control?.databaseUrl() || '');
     next.remoteEnabled = control?.snapshot().enabled ?? false;
     next.remoteStatus = control?.snapshot().status ?? 'off';
-    next.logTail = signedIn() ? [...logLines, control?.snapshot().logTail ?? ''].filter(Boolean).join('\n') : '';
-    if (!control?.controller.fastApiReady) return next;
     try {
-      const bootstrap = await callApi('/api/admin/bootstrap', { session: false });
-      if (bootstrap.ok && bootstrap.body && typeof bootstrap.body === 'object') next.needsBootstrap = Boolean((bootstrap.body as { needsBootstrap?: boolean }).needsBootstrap);
-    } catch { /* The website server is still opening its database connection. */ }
-    if (!signedIn()) return next;
-    next.signedIn = true;
-    next.email = session?.email ?? '';
-    next.role = session?.role ?? '';
-    next.permissions = session?.permissions ?? [];
+      const response = await callApi('/api/admin/me');
+      const profile = response.body as Pick<AdminView, 'email' | 'role' | 'permissions'>;
+      if (!response.ok || profile.role !== 'admin' || !Array.isArray(profile.permissions)) return next;
+      next.signedIn = true;
+      next.email = profile.email;
+      next.role = profile.role;
+      next.permissions = profile.permissions;
+      next.logTail = [...logLines, control?.snapshot().logTail ?? ''].filter(Boolean).join('\n');
+      const api = next.services.find(service => service.name === 'fastapi');
+      if (api) { api.status = 'running'; api.detail = 'Website server connected'; }
+      const bootstrap = await callApi('/api/admin/bootstrap');
+      next.needsBootstrap = Boolean((bootstrap.body as { needsBootstrap?: boolean })?.needsBootstrap);
+    } catch { return next; }
     const [storage, backups, employees, sessions, audit] = await Promise.all([
       callApi('/api/admin/storage').catch(() => null),
       callApi('/api/admin/backups').catch(() => null),
@@ -169,42 +166,37 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     note(`Cloudflare Tunnel ${action} finished.`);
   }
 
-  async function enqueueOrRun(service: ServiceName, action: ServiceAction, confirm: unknown, password = '') {
+  async function enqueueOrRun(service: ServiceName, action: ServiceAction, confirm: unknown) {
     if (!confirmMatches(action, confirm)) throw new Error(`Type ${action === 'start' ? 'START' : action === 'stop' ? 'STOP' : 'RESTART'} to confirm this action.`);
     const control = getHostControl();
-    if (control?.controller.fastApiReady && signedIn()) {
-      const permission = service === 'tunnel' ? 'remote.control' : 'services.control';
-      if (!session?.permissions?.includes(permission)) throw new Error('This action requires an administrator.');
+    if (control?.controller.fastApiReady) {
       const queued = await callApi(`/api/admin/services/${service}/${action}`, { method: 'POST', body: { confirm } });
       if (!queued.ok) throw new Error(messageFrom(queued.body));
       await poll();
       return;
     }
-    if (action !== 'start' || (service !== 'postgres' && service !== 'fastapi')) throw new Error('Start the website server and sign in before changing services.');
-    const verifier = control?.hostVerifier() ?? '';
-    if (verifier && !checkVerifier(password, verifier)) throw new Error('Enter the administrator password to start a service while the website server is stopped.');
-    if (!verifier && password) throw new Error('Create the administrator account after the website server is running.');
+    if (action !== 'start' || (service !== 'postgres' && service !== 'fastapi')) throw new Error('Start the managed website server before changing services.');
     await execute(service, action);
-    await auditLocal(`${session?.email || 'host'} service.${action} ${service}`);
+    await auditLocal(`desktop service.${action} ${service}`);
   }
 
   async function poll() {
     const control = getHostControl();
     if (!control?.controller.fastApiReady) return;
     await applyPendingDatabase();
-    const claimed = await callApi('/api/admin/host/commands/claim', { method: 'POST', body: {}, session: false });
+    const claimed = await callApi('/api/admin/host/commands/claim', { method: 'POST', body: {} });
     const command = claimed.ok && claimed.body && typeof claimed.body === 'object' ? (claimed.body as { command?: { id: number; service: ServiceName; action: ServiceAction } | null }).command : null;
     if (command) {
       try {
         await execute(command.service, command.action);
-        await callApi(`/api/admin/host/commands/${command.id}/complete`, { method: 'POST', body: { status: 'succeeded' }, session: false });
+        await callApi(`/api/admin/host/commands/${command.id}/complete`, { method: 'POST', body: { status: 'succeeded' } });
       } catch (error) {
         const detail = error instanceof Error ? error.message : 'The service command failed.';
-        await callApi(`/api/admin/host/commands/${command.id}/complete`, { method: 'POST', body: { status: 'failed', detail }, session: false }).catch(() => undefined);
+        await callApi(`/api/admin/host/commands/${command.id}/complete`, { method: 'POST', body: { status: 'failed', detail } }).catch(() => undefined);
       }
     }
     const services = await serviceSnapshots();
-    await callApi('/api/admin/host/status', { method: 'POST', body: { services }, session: false }).catch(() => undefined);
+    await callApi('/api/admin/host/status', { method: 'POST', body: { services } }).catch(() => undefined);
   }
 
   async function applyPendingDatabase() {
@@ -225,7 +217,6 @@ export function registerAdmin(window: () => BrowserWindow | null) {
   }
 
   async function saveDatabase(data: Record<string, unknown>) {
-    if (!signedIn()) throw new Error('Sign in as an administrator.');
     if (!confirmMatches('migrate', data.confirm)) throw new Error('Type MIGRATE to confirm this action.');
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
@@ -256,27 +247,15 @@ export function registerAdmin(window: () => BrowserWindow | null) {
       await writeFile(path.join(control.directory, 'database-pending.secret'), url, { mode: 0o600 });
     }
     await applyPendingDatabase();
-    await auditLocal(`${session?.email} database.migrate mode=${described.mode} host=${described.host} database=${described.name}`);
+    await auditLocal(`desktop database.migrate mode=${described.mode} host=${described.host} database=${described.name}`);
   }
 
   ipcMain.handle('toolkit:admin', async (event, action: string, data?: Record<string, unknown>) => {
     const win = window();
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('Untrusted request.');
     const form = data ?? {};
-    if (action === 'bootstrap' || action === 'login') {
-      const pathName = action === 'bootstrap' ? '/api/admin/bootstrap' : '/api/admin/login';
-      const result = await callApi(pathName, { method: 'POST', body: form, session: false });
-      if (!result.ok) throw new Error(messageFrom(result.body));
-      rememberSession(result.cookie, result.body);
-      if (typeof form.password === 'string') {
-        const control = getHostControl();
-        await control?.setHostVerifier(createVerifier(form.password));
-      }
-    } else if (action === 'logout') {
-      if (getHostControl()?.controller.fastApiReady && signedIn()) await callApi('/api/admin/logout', { method: 'POST', body: {} }).catch(() => undefined);
-      session = null;
-    } else if (action === 'service') {
-      await enqueueOrRun(serviceName(form.service), serviceAction(form.serviceAction), form.confirm, typeof form.password === 'string' ? form.password : '');
+    if (action === 'service') {
+      await enqueueOrRun(serviceName(form.service), serviceAction(form.serviceAction), form.confirm);
     } else if (action === 'saveDatabase') await saveDatabase(form);
     else if (action === 'testDatabase') await testDatabase(form);
     else if (action === 'backup') await authorizedPost('/api/admin/backups', 'backup', form.confirm, { confirm: form.confirm });
@@ -291,11 +270,8 @@ export function registerAdmin(window: () => BrowserWindow | null) {
   });
 
   async function authorizedPost(pathname: string, phrase: string, confirm: unknown, body: unknown, backupId = '', method = 'POST') {
-    if (!signedIn()) throw new Error('Sign in as an administrator.');
     const expected = expectedConfirm(phrase, backupId);
     if (!expected || !confirmMatches(phrase, confirm, backupId)) throw new Error(`Type ${expected ?? 'the confirmation'} to confirm this action.`);
-    const control = getHostControl();
-    if (!control?.controller.fastApiReady) throw new Error('Start the website server before continuing.');
     const result = await callApi(pathname, { method, body });
     if (!result.ok) throw new Error(messageFrom(result.body));
   }
@@ -313,7 +289,6 @@ export function registerAdmin(window: () => BrowserWindow | null) {
   }
 
   async function testDatabase(form: Record<string, unknown>) {
-    if (!signedIn()) throw new Error('Sign in as an administrator.');
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
     const mode = form.mode === 'remote' ? 'remote' : 'local';

@@ -51,9 +51,28 @@ class InventoryApiTests(unittest.TestCase):
             dev=True,
             iterations=1000,
         )
-        self.app = create_app(settings, self.engine)
+        self.app = create_app(settings, self.engine, standalone=True)
         self.client = TestClient(self.app)
         self.admin = self.login("admin", "schwalbe-dev")
+
+    def test_employee_identity(self):
+        integrated = create_app(self.app.state.settings, self.engine)
+        integrated.state.web_key = "w" * 64
+        client = TestClient(integrated, client=("127.0.0.1", 50001))
+        headers = {"x-inventory-subject": "employee:12", "x-inventory-name": "lead@example.com",
+                   "x-inventory-role": "admin", "x-inventory-key": "bad"}
+        url = "/api/auth/me"
+        self.assertEqual(client.get(url, headers=headers).status_code, 403)
+        headers["x-inventory-key"] = integrated.state.web_key
+        first = client.get(url, headers=headers).json()
+        self.assertEqual(first["role"], "admin")
+        headers["x-inventory-role"] = "employee"
+        second = client.get(url, headers=headers).json()
+        self.assertEqual(second["id"], first["id"])
+        self.assertEqual(second["role"], "employee")
+        self.assertEqual(client.get("/api/audit", headers=headers).status_code, 403)
+        self.assertEqual(client.post("/api/auth/login").status_code, 404)
+        self.assertEqual(client.post("/api/auth/hub-session").status_code, 404)
 
     def test_desktop_session(self):
         url = "/api/auth/desktop-session"

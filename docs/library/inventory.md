@@ -4,7 +4,7 @@ Inventory Management tracks stock in four warehouse areas and keeps every change
 
 ## Desktop access
 
-With the inventory service running under the same Windows profile on 127.0.0.1 port 8080, Inventory opens with administrator permissions. Everyone using this profile shares the Desktop administrator identity and its audit history. Keep the local key in `~/.schwalbe-toolkit/inventory.key` private. Website Administration has a separate login.
+With the inventory service running under the same Windows profile on 127.0.0.1 port 8080, Inventory opens with administrator permissions. Everyone using this profile shares the Desktop administrator identity and its audit history. Keep the local key in `~/.schwalbe-toolkit/inventory.key` private. In the browser, sign in once to the website. Inventory uses your employee role.
 
 ## Warehouse areas
 
@@ -56,7 +56,7 @@ Request a recount for the parts that need to be counted again. That clears their
 
 Every location registration, stock change, product import, count submission, recount, and approval is stored with the person, the time, and the previous and new values. Open **Audit** to read that history. Times are shown in Pacific time.
 
-Keep at least one active administrator. You cannot deactivate your own account or change your own role.
+Use **Administration → Employees** to manage browser access. An administrator role grants inventory management access.
 
 ## Run the server
 
@@ -66,14 +66,9 @@ The desktop app does not store inventory on the PC. Point it at the shared serve
 pip install -r python/requirements.txt
 $env:DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@db-host:5432/schwalbe_inventory"
 $env:INVENTORY_SECRET = "a-long-random-string"
-$env:INVENTORY_ADMIN_PASSWORD = "change-this-password"
 python python/run_inventory.py
 ```
 
 On Linux or macOS, set the same variables with `export` and run `python python/run_inventory.py` from the repository root.
 
-The first start creates the tables and the administrator account named `admin` unless `INVENTORY_ADMIN_USER` is set. Open the printed address in a browser for the website, or enter that address in the desktop tool.
-
-`INVENTORY_DEV=1` fills in a development secret and the password `schwalbe-dev` when those values are omitted. Do not use development mode on the warehouse network.
-
-`INVENTORY_HOST` defaults to `0.0.0.0` and `INVENTORY_PORT` defaults to `8080`.
+Run the website and inventory services under the same host profile. Inventory listens on 127.0.0.1 port 8080. Open Inventory through the website tool hub. Keep both inventory key files in the host profile private.

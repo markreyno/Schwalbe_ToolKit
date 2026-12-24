@@ -5,14 +5,13 @@ import { ArrowLeft, Package } from 'lucide-react';
 import { OfficePanel } from './OfficePanel';
 import type { Session } from './types';
 
-type OfficeTab = 'products' | 'lists' | 'review' | 'audit' | 'people';
+type OfficeTab = 'products' | 'lists' | 'review' | 'audit';
 
 const OFFICE_TABS: [OfficeTab, string][] = [
   ['products', 'Products'],
   ['lists', 'Lists'],
   ['review', 'Review'],
   ['audit', 'Audit'],
-  ['people', 'People'],
 ];
 
 export function InventoryPage() {

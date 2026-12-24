@@ -6,7 +6,7 @@ The Tailscale freight upload service is separate. Administration does not change
 
 ## Sign-in
 
-The first time the website server can reach PostgreSQL, create the administrator account on the host computer. Later sign-ins use that email and password. The session stays in the desktop main process. The screen shows the administrator's email and permissions, not the session token.
+Desktop Administration trusts the local host profile. Anyone using it has administrator access. Create the first browser administrator in **Employees**. Browser Inventory uses the same sign-in and employee role as the website.
 
 On the website, Cloudflare Access still identifies employees when remote access is on. An administrator email in the Remote access settings keeps full administration access until that person is stored as an employee. After an employee record exists, the database role and revoked flag decide access. A revoked account is rejected even when Cloudflare Access accepts the sign-in.
 
@@ -16,7 +16,7 @@ Assign an employee the administrator role, or leave them as an employee and gran
 
 PostgreSQL, the website server, and the Cloudflare Tunnel can be started, stopped, and restarted. Each action asks you to type START, STOP, or RESTART, and the server checks that phrase before it queues the command. The desktop app runs the command. Docker must be available for the local database container.
 
-If the website server is stopped, the host computer can still start PostgreSQL and the website server. After an administrator password has been saved on that computer, those recovery starts ask for the password. Stop, restart, restore, and connection changes wait until the website server is running and an administrator is signed in.
+The desktop can start PostgreSQL and the website server without a password. Service changes still require typed confirmation.
 
 Turning the tunnel off uses the existing remote-access control and stops publishing the website. Turning it on still requires the hostname, Access application, tested checkbox, and saved tunnel token from the Remote access page.
 

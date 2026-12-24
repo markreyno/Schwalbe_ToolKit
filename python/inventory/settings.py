@@ -33,10 +33,6 @@ class Settings:
                 raise RuntimeError("INVENTORY_SECRET must be at least 16 characters.")
             secret = "dev-only-inventory-secret"
         admin_password = os.environ.get("INVENTORY_ADMIN_PASSWORD", "").strip()
-        if len(admin_password) < 8:
-            if not dev:
-                raise RuntimeError("INVENTORY_ADMIN_PASSWORD must be at least 8 characters. It is used only when the database has no users yet.")
-            admin_password = "schwalbe-dev"
         port_text = os.environ.get("INVENTORY_PORT", "8080").strip()
         if not port_text.isdigit() or not (1 <= int(port_text) <= 65535):
             raise RuntimeError("INVENTORY_PORT must be a port number.")
@@ -46,7 +42,7 @@ class Settings:
             secret=secret,
             admin_username=username,
             admin_password=admin_password,
-            host=os.environ.get("INVENTORY_HOST", "0.0.0.0").strip() or "0.0.0.0",
+            host=os.environ.get("INVENTORY_HOST", "127.0.0.1").strip() or "127.0.0.1",
             port=int(port_text),
             dev=dev,
             iterations=200_000,

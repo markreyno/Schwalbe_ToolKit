@@ -18,9 +18,6 @@ export function AdministrationPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [prompt, setPrompt] = useState<Prompt | null>(null);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
   const [mode, setMode] = useState<'local' | 'remote'>('local');
   const [host, setHost] = useState('');
   const [port, setPort] = useState('5432');
@@ -30,7 +27,8 @@ export function AdministrationPage() {
   const [sslMode, setSslMode] = useState('require');
   const [employeeEmail, setEmployeeEmail] = useState('');
   const [employeeName, setEmployeeName] = useState('');
-  const [employeeRole, setEmployeeRole] = useState<'admin' | 'employee'>('employee');
+  const [selectedRole, setEmployeeRole] = useState<'admin' | 'employee'>('employee');
+  const employeeRole = view.needsBootstrap ? 'admin' : selectedRole;
   const [employeePassword, setEmployeePassword] = useState('');
   const [employeePermissions, setEmployeePermissions] = useState<string[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
@@ -84,29 +82,16 @@ export function AdministrationPage() {
         <h1>Administration</h1>
         <p className="subtitle">Configure the database, website server, and Cloudflare Tunnel. Standard employees do not see credentials or this section on the website.</p>
       </div>
-      <div className={`remote-status ${view.signedIn ? 'connected' : ''}`}><Shield size={16} /> {view.signedIn ? view.email : 'Signed out'}</div>
+      <div className={`remote-status ${view.signedIn ? 'connected' : ''}`}><Shield size={16} /> {view.signedIn ? 'Desktop administrator' : 'Connecting to services'}</div>
     </header>
     {error && <div className="error-panel" role="alert">{error}</div>}
     {prompt && <ConfirmDialog prompt={prompt} busy={busy} onCancel={() => setPrompt(null)} />}
     {!view.signedIn && <section className="water-panel">
-      <h2>{view.needsBootstrap ? 'Create the administrator' : 'Administrator sign-in'}</h2>
-      <p className="remote-note">The password is checked by the website server. This screen keeps the session on the host computer and does not show database or tunnel secrets.</p>
-      <form className="water-form" onSubmit={event => {
-        event.preventDefault();
-        if (view.needsBootstrap) {
-          ask('bootstrap', 'CREATE ADMIN', 'Create the first administrator account on this computer.', confirm => window.toolkit.admin('bootstrap', { email, displayName: name, password, confirm }));
-          return;
-        }
-        void run(async () => window.toolkit.admin('login', { email, password }));
-      }}>
-        <label>Email<input value={email} onChange={event => setEmail(event.target.value)} autoComplete="username" /></label>
-        {view.needsBootstrap && <label>Name<input value={name} onChange={event => setName(event.target.value)} /></label>}
-        <label>Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete={view.needsBootstrap ? 'new-password' : 'current-password'} /></label>
-        <button className="water-primary" type="submit" disabled={busy}>{view.needsBootstrap ? 'Create administrator' : 'Sign in'}</button>
-      </form>
+      <h2>Website service</h2>
+      <p className="remote-note">Start the database and website service to manage employees and backups on this computer.</p>
       <div className="remote-actions">
-        <button type="button" disabled={busy} onClick={() => ask('start-postgres', 'START', 'Start the local PostgreSQL container.', confirm => window.toolkit.admin('service', { service: 'postgres', serviceAction: 'start', confirm, password }))}>Start database</button>
-        <button type="button" disabled={busy} onClick={() => ask('start-api', 'START', 'Start the website server on this computer.', confirm => window.toolkit.admin('service', { service: 'fastapi', serviceAction: 'start', confirm, password }))}>Start website server</button>
+        <button type="button" disabled={busy} onClick={() => ask('start-postgres', 'START', 'Start the local PostgreSQL container.', confirm => window.toolkit.admin('service', { service: 'postgres', serviceAction: 'start', confirm }))}>Start database</button>
+        <button type="button" disabled={busy} onClick={() => ask('start-api', 'START', 'Start the website server on this computer.', confirm => window.toolkit.admin('service', { service: 'fastapi', serviceAction: 'start', confirm }))}>Start website server</button>
       </div>
     </section>}
     <section className="water-panel">
@@ -165,6 +150,7 @@ export function AdministrationPage() {
       </section>}
       {allowed('employees.manage') && <section className="water-panel">
         <h2>Employees</h2>
+        {view.needsBootstrap && <p className="remote-note">Create an administrator with a password of at least 12 characters for your first browser sign-in.</p>}<p>One account gives access to the website and Inventory. Administrators can manage products and lists.</p>
         <form className="water-form" onSubmit={event => {
           event.preventDefault();
           const confirm = editing === null ? 'CREATE' : 'SAVE';
@@ -175,9 +161,9 @@ export function AdministrationPage() {
         }}>
           <label>Email<input value={employeeEmail} onChange={event => setEmployeeEmail(event.target.value)} /></label>
           <label>Name<input value={employeeName} onChange={event => setEmployeeName(event.target.value)} /></label>
-          <label>Role<select value={employeeRole} onChange={event => setEmployeeRole(event.target.value === 'admin' ? 'admin' : 'employee')}><option value="employee">Employee</option><option value="admin">Administrator</option></select></label>
+          <label>Role<select disabled={view.needsBootstrap} value={employeeRole} onChange={event => setEmployeeRole(event.target.value === 'admin' ? 'admin' : 'employee')}><option value="employee">Employee</option><option value="admin">Administrator</option></select></label>
           {employeeRole === 'employee' && <fieldset className="admin-permissions"><legend>Permissions</legend>{adminPermissions.map(permission => <label key={permission}><input type="checkbox" checked={employeePermissions.includes(permission)} onChange={event => setEmployeePermissions(current => event.target.checked ? [...current, permission] : current.filter(item => item !== permission))} /> {permission}</label>)}</fieldset>}
-          <label>Password<input type="password" value={employeePassword} onChange={event => setEmployeePassword(event.target.value)} placeholder={editing === null ? 'Optional for Access sign-in' : 'Leave blank to keep the current password'} autoComplete="new-password" /></label>
+          <label>Password<input type="password" required={view.needsBootstrap} minLength={12} value={employeePassword} onChange={event => setEmployeePassword(event.target.value)} placeholder={view.needsBootstrap ? 'At least 12 characters' : editing === null ? 'Optional for Access sign-in' : 'Leave blank to keep the current password'} autoComplete="new-password" /></label>
           <button className="water-primary" type="submit" disabled={busy}>{editing === null ? 'Create employee' : 'Save employee'}</button>
         </form>
         <ul className="admin-list">{view.employees.map(employee => <li key={employee.id}><span>{employee.displayName} · {employee.email} · {employee.role}{employee.revoked ? ' · revoked' : ''}</span><span className="remote-actions"><button type="button" onClick={() => { setEditing(employee.id); setEmployeeEmail(employee.email); setEmployeeName(employee.displayName); setEmployeeRole(employee.role); setEmployeePermissions(employee.permissions); setEmployeePassword(''); }}>Edit</button>{employee.revoked ? <button type="button" onClick={() => ask('reinstate', 'RESTORE', `Restore access for ${employee.email}.`, confirm => window.toolkit.admin('reinstateEmployee', { id: employee.id, confirm }))}>Restore access</button> : <button type="button" onClick={() => ask('revoke-employee', 'REVOKE', `Revoke access for ${employee.email}.`, confirm => window.toolkit.admin('revokeEmployee', { id: employee.id, confirm }))}>Revoke</button>}</span></li>)}</ul>
@@ -194,7 +180,6 @@ export function AdministrationPage() {
         <h2>Service logs</h2>
         <pre className="remote-log">{view.logTail || 'No log lines yet.'}</pre>
       </section>}
-      <div className="remote-actions"><button type="button" onClick={() => void run(() => window.toolkit.admin('logout'))}>Sign out</button></div>
     </div>}
   </div>;
 }

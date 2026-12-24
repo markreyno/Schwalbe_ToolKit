@@ -135,17 +135,16 @@ The Electron host owns the LAN HTTP listener, filesystem writes, checksums, and 
 
 ## Inventory Management
 
-Inventory for WH1 BS, WH1 OS, WH2 BS, and WH2 OS lives in one PostgreSQL database. The desktop tool and the website served by the inventory service both use it. See the in-app Library guide for scanning, AP+ imports, blind counts, recounts, and approval.
+Inventory for WH1 BS, WH1 OS, WH2 BS, and WH2 OS lives in one PostgreSQL database. The desktop tool and the Toolkit website both use it. See the in-app Library guide for scanning, AP+ imports, blind counts, recounts, and approval.
 
 ```powershell
 pip install -r python/requirements.txt
 $env:DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@db-host:5432/schwalbe_inventory"
 $env:INVENTORY_SECRET = "a-long-random-string"
-$env:INVENTORY_ADMIN_PASSWORD = "change-this-password"
 python python/run_inventory.py
 ```
 
-Open that address in a browser, or enter it in Inventory Management on the desktop. `INVENTORY_DEV=1` supplies a local secret and the password `schwalbe-dev` when those two values are omitted. Do not use development mode on the warehouse network.
+Run the inventory service on 127.0.0.1 port 8080 under the same host profile as the Toolkit website. Desktop Administration and Inventory open with administrator access. Browser users sign in once using an account managed under Administration → Employees.
 
 ## Chatbot
 

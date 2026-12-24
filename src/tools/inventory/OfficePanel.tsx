@@ -2,9 +2,9 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { downloadCount, request } from "./api";
 import { DataExplorer, type ExplorerColumn } from "./DataExplorer";
 import { Banners, useAction } from "./feedback";
-import { formatWhen, placeLabel, type AuditItem, type CountList, type InventoryUser, type Product, type Session } from "./types";
+import { formatWhen, placeLabel, type AuditItem, type CountList, type Product, type Session } from "./types";
 
-type Section = "products" | "lists" | "review" | "audit" | "people";
+type Section = "products" | "lists" | "review" | "audit";
 
 const LIST_STATUS_FILTERS = [
   { id: "draft", label: "Draft" },
@@ -45,7 +45,6 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [checked, setChecked] = useState<string[]>([]);
   const [reason, setReason] = useState("");
   const [audit, setAudit] = useState<AuditItem[]>([]);
-  const [users, setUsers] = useState<InventoryUser[]>([]);
 
   async function loadAllProducts() {
     const pageSize = 200;
@@ -100,7 +99,6 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       }
       if (section === "review") await refreshLists();
       if (section === "audit") setAudit((await request<{ items: AuditItem[] }>(session, "/api/audit?limit=100")).items);
-      if (section === "people") setUsers(await request<InventoryUser[]>(session, "/api/users"));
     });
   }, [section, session]);
 
@@ -418,31 +416,6 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       setReason("");
       await refreshLists();
       setNotice("Recount requested. Previous quantities for those parts were cleared.");
-    });
-  }
-
-  function createUser(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    void run(async () => {
-      await request(session, "/api/users", { method: "POST", json: {
-        username: String(form.get("username") || ""),
-        display_name: String(form.get("display_name") || ""),
-        password: String(form.get("password") || ""),
-        role: String(form.get("role") || "employee"),
-      } });
-      formElement.reset();
-      setUsers(await request<InventoryUser[]>(session, "/api/users"));
-      setNotice("Account created.");
-    });
-  }
-
-  function toggleUser(user: InventoryUser) {
-    void run(async () => {
-      await request(session, `/api/users/${user.id}`, { method: "PATCH", json: { active: !user.active } });
-      setUsers(await request<InventoryUser[]>(session, "/api/users"));
-      setNotice(user.active ? "Account deactivated." : "Account activated.");
     });
   }
 
@@ -825,10 +798,5 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       </>}
     </section>}
     {section === "audit" && <section className="inv-panel"><h2>Audit history</h2><div className="inv-table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>What changed</th></tr></thead><tbody>{audit.map(item => <tr key={item.id}><td>{formatWhen(item.created_at)}</td><td>{item.actor_name}</td><td>{item.action}</td><td>{item.summary}</td></tr>)}</tbody></table></div></section>}
-    {section === "people" && <section className="inv-panel">
-      <h2>People</h2>
-      <form onSubmit={createUser}><label>Username<input name="username" required/></label><label>Display name<input name="display_name"/></label><label>Password<input name="password" type="password" required minLength={8}/></label><label>Role<select name="role" defaultValue="employee"><option value="employee">Employee</option><option value="admin">Administrator</option></select></label><button className="inv-primary" type="submit" disabled={busy}>Create account</button></form>
-      <div className="inv-table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>{users.map(user => <tr key={user.id}><td>{user.username}</td><td>{user.display_name}</td><td>{user.role}</td><td>{user.active ? "Active" : "Inactive"}</td><td>{user.id !== session.user.id && <button type="button" className="inv-secondary" onClick={() => toggleUser(user)}>{user.active ? "Deactivate" : "Activate"}</button>}</td></tr>)}</tbody></table></div>
-    </section>}
   </div>;
 }
