@@ -1,3 +1,4 @@
+import { hostStats } from './overview';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs/promises';
@@ -281,10 +282,15 @@ export class ConnectPwaServer {
       return;
     }
     const url = new URL(req.url || '/', 'http://local');
-    if (url.pathname === '/api/hub') {
+    if (url.pathname === '/api/hub' || url.pathname === '/api/hub/overview') {
       if (!isLoopbackIP(clientIP)) {
         res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ error: 'Connect PWA hub status is only available on this computer.' }));
+        return;
+      }
+      if (url.pathname === '/api/hub/overview') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(await hostStats()));
         return;
       }
       try {

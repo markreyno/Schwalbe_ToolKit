@@ -10,6 +10,7 @@ export const libraryEntries: LibraryEntry[] = [
   { id: 'inventory', title: 'Inventory Management', category: 'Shipping & warehouse', keywords: ['warehouse', 'barcode', 'count', 'postgres', 'ap+', 'pallet', 'WH1', 'WH2'] },
   { id: 'uline-raffle', title: 'Uline Raffle', category: 'Everyday essentials', keywords: ['raffle', 'names', 'winner'] },
   { id: 'counter', title: 'Counter', category: 'Everyday essentials', keywords: ['tally', 'count'] },
+  { id: 'request-tool', title: 'Request a tool', category: 'Help', keywords: ['developer', 'suggestion', 'email', 'contact'] },
   { id: 'administration', title: 'Administration', category: 'Host computer', keywords: ['admin', 'postgres', 'backup', 'cloudflare', 'employees', 'audit'] }
 ];
 

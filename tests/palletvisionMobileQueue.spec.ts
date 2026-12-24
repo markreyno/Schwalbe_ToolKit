@@ -24,7 +24,7 @@ async function openPalletVisionMobile(browser: import('@playwright/test').Browse
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [storagePath] })) as any;
   }, storage);
 
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'PalletVision Data Collector', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'PalletVision Data Collector' }).click();
   await page.getByRole('button', { name: 'Choose folder', exact: true }).click();
 
   const state = await page.evaluate(() => window.toolkit.palletvision('status'));

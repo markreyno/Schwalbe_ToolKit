@@ -1,3 +1,4 @@
+import { recordActivity } from './overview';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type http from 'node:http';
@@ -781,6 +782,7 @@ export class PalletVisionServer {
       await fs.writeFile(metadataPath, JSON.stringify(metadata, null, 2));
       
       await this.persist();
+      void recordActivity('frames', frames.length);
     } catch (e: any) {
       pallet.processingStatus = 'failed';
       pallet.framesExtracted = 0;

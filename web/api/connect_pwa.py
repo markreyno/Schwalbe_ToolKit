@@ -65,3 +65,15 @@ def fetch_hub(action: str = "status", data: dict | None = None) -> dict:
         return dict(UNAVAILABLE)
     body["desktopAvailable"] = True
     return body
+
+
+def fetch_overview():
+    try:
+        with urllib.request.urlopen(HUB_URL + "/overview", context=_SSL, timeout=1.5) as response:
+            data = json.loads(response.read(1024))
+        keys = ("photos", "frames", "cpu", "disk")
+        if isinstance(data, dict) and all(data.get(key) is None or type(data[key]) is int for key in keys):
+            return {key: data.get(key) for key in keys}
+    except (ValueError, OSError):
+        pass
+    return None

@@ -51,11 +51,17 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     assert workspace["bannerHeading"] == "Good work starts\nwith the right tools."
     assert workspace["appVersion"] == "1.7.9"
 
+    assert client.get("/api/overview").status_code == 401
+    assert client.get("/api/admin/overview").status_code == 403
     locked = client.get("/api/tools")
     assert locked.status_code == 401
     account(ADMIN_EMAIL, "admin")
     account(EMPLOYEE_EMAIL, "employee")
     sign_in(client, EMPLOYEE_EMAIL)
+    overview = client.get("/api/overview").json()
+    assert overview["database"]["capacity"] >= overview["database"]["used"] >= 0
+    assert overview["database"]["waiting"] >= 0
+    assert isinstance(overview["database"]["primary"], bool)
     employee_tools = client.get("/api/tools")
     assert employee_tools.status_code == 200
     employee_ids = [tool["id"] for tool in employee_tools.json()]

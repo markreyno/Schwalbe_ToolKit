@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { containerDatabaseUrl, ensurePostgres } from './database.mjs';
@@ -6,12 +8,16 @@ import { pythonPath } from './python.mjs';
 ensurePostgres();
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+const overviewKey = randomBytes(32).toString('hex');
+mkdirSync(new URL('../.local/', import.meta.url), { recursive: true, mode: 0o700 });
+writeFileSync(new URL('../.local/overview-key', import.meta.url), overviewKey, { mode: 0o600 });
 const server = spawn(pythonPath(root), ['-m', 'uvicorn', 'api.main:app', '--host', '127.0.0.1', '--port', '8787'], {
   cwd: root,
   stdio: 'inherit',
   env: {
     ...process.env,
     TOOLKIT_WEB_ENV: 'development',
+    TOOLKIT_OVERVIEW_KEY: overviewKey,
     DATABASE_URL: containerDatabaseUrl()
   }
 });

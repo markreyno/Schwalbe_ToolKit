@@ -216,6 +216,17 @@ def default_restore(path: Path) -> None:
 
 
 def create_backup(actor_email: str) -> dict:
+    try:
+        return _create_backup(actor_email)
+    except Exception:
+        try:
+            write_audit(actor_email, "backup.failed", "database", {})
+        except Exception:
+            print("Unable to record backup failure")
+        raise
+
+
+def _create_backup(actor_email: str) -> dict:
     directory = backup_directory()
     backup_id = new_backup_id(datetime.now().astimezone())
     path = directory / f"{backup_id}.backup"

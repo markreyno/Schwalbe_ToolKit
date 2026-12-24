@@ -12,7 +12,7 @@ test('freight mobile upload verifies original files, closes links, reuploads and
   try {
     const page = await app.firstWindow();
     await app.evaluate(({ dialog }, storage) => { dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [storage] })) as any; }, storage);
-    await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Freight Pictures', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+    await page.locator('.app-sidebar').getByRole('link', { name: 'Freight Pictures' }).click();
     await expect(page.getByRole('heading', { name: 'Freight Pictures', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Choose folder', exact: true }).click();
     await page.getByLabel('Company', { exact: true }).fill('Test Company'); await page.getByLabel('Date shipped').fill('2026-10-08');

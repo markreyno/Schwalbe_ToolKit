@@ -1,3 +1,4 @@
+import { recordActivity, localDay } from './overview';
 import { MAX_FREIGHT_PICTURES, validateFreightImageFile } from './freightValidation';
 import { resolveFreightUploadDirectory, sanitizeFreightUploadFolderName } from './freightFolderName';
 import { createReadStream, readFileSync } from 'node:fs';
@@ -45,7 +46,7 @@ function isPrivateIP(ip: string): boolean {
 const token = () => randomBytes(24).toString('hex');
 type Shipment = { id: string; company: string; date: string; folder: string; token: string; closed: boolean; reupload: boolean; pictures: number; lastUploadSubfolder?: string; phoneSubfolder?: string };
 type PhoneUploadChannel = 'background-fetch' | 'service-worker' | 'page';
-type Batch = { id: string; shipment: Shipment; files: { name: string; size: number; hash?: string; saved?: string }[]; lockUntil: number; uploadDir: string; uploadFolderLabel: string; phoneUploadChannel?: PhoneUploadChannel };
+type Batch = { completedDay?: string; id: string; shipment: Shipment; files: { name: string; size: number; hash?: string; saved?: string }[]; lockUntil: number; uploadDir: string; uploadFolderLabel: string; phoneUploadChannel?: PhoneUploadChannel };
 export class FreightServer {
   private phoneHandle?: PhoneServerHandle;
   private root = '';
@@ -189,6 +190,7 @@ export class FreightServer {
       batch.shipment.pictures -= batch.files.length;
       try { await this.persist(); }
       catch (e) { batch.shipment.closed = true; batch.shipment.pictures += batch.files.length; throw e; }
+      if (batch.completedDay) void recordActivity('photos', -batch.files.length, batch.completedDay);
       this.completedBatches.delete(batch.shipment.id);
     }
     if (this.batch === batch) this.batch = undefined;
@@ -617,6 +619,8 @@ export class FreightServer {
         if (this.canceledBatches.has(batch.id) || this.batch !== batch) throw new Error('Upload canceled.');
         shipment.closed = true; shipment.pictures += batch.files.length; shipment.lastUploadSubfolder = batch.uploadFolderLabel;
         try { await this.persist(); } catch (e) { shipment.closed = false; shipment.pictures -= batch.files.length; throw e; }
+        batch.completedDay = localDay();
+        void recordActivity('photos', batch.files.length, batch.completedDay);
         this.completedBatches.set(shipment.id, batch);
         if (this.batch === batch) this.batch = undefined;
         json({ complete: true, pictures: batch.files.length }); return;

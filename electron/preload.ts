@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ToolkitAPI } from '../shared/protocol';
 const api: ToolkitAPI = {
+  overview: () => ipcRenderer.invoke('toolkit:overview'),
+  openToolRequest: (subject, body) => ipcRenderer.invoke('toolkit:request-email', subject, body),
   inventorySession: () => ipcRenderer.invoke('toolkit:inventory-session'),
   freight: (action, data) => ipcRenderer.invoke('toolkit:freight', action, data),
   palletvision: (action, data) => ipcRenderer.invoke('toolkit:palletvision', action, data),

@@ -11,6 +11,14 @@ type SidebarContextValue = {
 const SidebarContext = createContext<SidebarContextValue | null>(null);
 
 export function SidebarProvider({ children }: { children: ReactNode }) {
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 650px)').matches);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 650px)');
+    const update = () => { setNarrow(media.matches); setMobileOpen(false); };
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [collapsed, setCollapsedState] = useState(() => {
     try {
       return localStorage.getItem(STORAGE_KEY) === '1';
@@ -49,8 +57,12 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   }, [collapsed]);
 
   const value = useMemo(
-    () => ({ collapsed, setCollapsed, toggleCollapsed }),
-    [collapsed, setCollapsed, toggleCollapsed],
+    () => narrow ? {
+      collapsed: !mobileOpen,
+      setCollapsed: (next: boolean) => setMobileOpen(!next),
+      toggleCollapsed: () => setMobileOpen(open => !open),
+    } : { collapsed, setCollapsed, toggleCollapsed },
+    [narrow, mobileOpen, collapsed, setCollapsed, toggleCollapsed],
   );
 
   return <SidebarContext.Provider value={value}>{children}</SidebarContext.Provider>;

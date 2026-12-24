@@ -1,3 +1,4 @@
+import hmac
 import os
 import re
 import threading
@@ -9,11 +10,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.errors import UniqueViolation
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from api.access import access_decision, remote_auth_enabled
+from api.access import access_decision, remote_auth_enabled, host_admin_token_ok
 from api.admin import router as admin_router
 from api.admin import start_backup_scheduler
 from api.admin_auth import current_actor
-from api.connect_pwa import HubRequestError, fetch_hub
+from api.connect_pwa import HubRequestError, fetch_hub, fetch_overview
 from api.db import close_pool, connection, open_pool
 
 TOOL_ID = re.compile(r"^[a-z0-9-]{1,64}$")
@@ -165,6 +166,52 @@ def health() -> dict:
     with connection() as conn:
         conn.execute("select 1")
     return {"ok": True, "engine": "postgresql", "connection": "server"}
+
+
+def database_overview():
+    pool = open_pool()
+    try:
+        with pool.connection(timeout=2) as conn:
+            row = conn.execute("""
+                select not pg_is_in_recovery() as primary_node,
+                       (select count(*) from pg_stat_activity where datname = current_database()
+                        and state = 'active' and wait_event_type = 'Lock') as waiting,
+                       event.created_at as backup, event.action as backup_action
+                from (values (1)) as health(id)
+                left join lateral (
+                    select created_at, action from audit_events
+                    where action in ('backup.create', 'backup.failed')
+                    order by created_at desc, id desc limit 1
+                ) as event on true
+            """).fetchone()
+    except Exception:
+        return None
+    stats = pool.get_stats()
+    return {
+        "primary": row["primary_node"],
+        "backupFailed": row["backup_action"] == "backup.failed",
+        "backup": row["backup"].isoformat() if row["backup"] else None,
+        "waiting": row["waiting"],
+        "used": stats["pool_size"] - stats["pool_available"],
+        "capacity": stats["pool_max"],
+    }
+
+
+@app.get("/api/admin/overview")
+def desktop_overview(request: Request):
+    key = os.environ.get("TOOLKIT_OVERVIEW_KEY", "")
+    dev = (os.environ.get("TOOLKIT_WEB_ENV") == "development" and len(key) >= 32
+           and request.client is not None and request.client.host == "127.0.0.1"
+           and hmac.compare_digest(key.encode(), request.headers.get("x-overview-key", "").encode()))
+    if not dev and not host_admin_token_ok(request):
+        raise HTTPException(403, "Desktop access required.")
+    return database_overview()
+
+
+@app.get("/api/overview")
+def overview(request: Request):
+    signed_in(request)
+    return {"database": database_overview(), "host": fetch_overview()}
 
 
 @app.get("/api/workspace")

@@ -18,7 +18,7 @@ test('picker watering log keeps three newest timestamps', async () => {
     env,
   });
   const page = await app.firstWindow();
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Picker Water Scheduler' }) }).getByRole('link').click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Picker Water Scheduler' }).click();
   await page.getByLabel('Picker name').fill('Log Test Picker');
   await page.getByLabel('Water every (days)').fill('14');
   await page.getByLabel('Last watered').fill('2020-01-01');

@@ -4,6 +4,8 @@ import { api } from './api';
 import { Shell } from './components/Shell';
 import { AdminPage } from './pages/AdminPage';
 import { LoginPage } from './pages/LoginPage';
+import { ToolRequestPage } from '../../shared/ToolRequestPage';
+import { requestMailto } from '../../shared/toolRequest';
 import { ToolHub } from './pages/ToolHub';
 import { ToolPage } from './pages/ToolPage';
 import type { SessionProfile } from './types';
@@ -32,6 +34,10 @@ export function App() {
         <Route element={<RequireSession />}>
           <Route element={<Shell />}>
             <Route index element={<ToolHub />} />
+            <Route path="request-tool" element={<ToolRequestPage
+              back={<Link className="back-link" to="/">← All tools</Link>}
+              openDraft={async (subject, body) => { window.location.href = requestMailto(subject, body); }}
+            />} />
             <Route path="admin" element={<AdminPage />} />
             <Route path="tools/:id" element={<ToolPage />} />
             <Route path="*" element={<Missing />} />

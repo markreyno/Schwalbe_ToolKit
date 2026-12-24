@@ -1,4 +1,6 @@
-import { app, BrowserWindow, ipcMain, Menu } from 'electron';
+import { registerOverview } from './overview';
+import { requestMailto } from '../shared/toolRequest';
+import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { registerFreight } from './freight';
@@ -52,6 +54,12 @@ app.whenReady().then(async () => {
   const command = app.isPackaged ? path.join(process.resourcesPath, 'python', 'toolkit-backend.exe') : (process.env.PYTHON_PATH || 'python');
   bridge = new PythonBridge(command, app.isPackaged ? [] : ['-u', path.join(__dirname, '../python/main.py')], () => {
     mainWindow?.webContents.send('toolkit:backend-failed');
+  });
+  registerOverview(() => mainWindow);
+  ipcMain.handle('toolkit:request-email', (event, subject: string, body: string) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Untrusted tool request.');
+    if (typeof subject !== 'string' || typeof body !== 'string' || subject.length > 120 || body.length > 1600) throw new Error('Invalid request.');
+    return shell.openExternal(requestMailto(subject, body));
   });
   ipcMain.handle('toolkit:inventory-session', async event => {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Untrusted tool request.');

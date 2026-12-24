@@ -8,7 +8,7 @@ test('library renders guides and search filters the sidebar', async () => {
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({ ...(process.env.TOOLKIT_EXECUTABLE ? { executablePath: process.env.TOOLKIT_EXECUTABLE } : { args: ['.'] }), env });
   const page = await app.firstWindow();
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Library', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Library' }).click();
   await expect(page.locator('header').getByRole('heading', { name: 'Library', exact: true, level: 1 })).toBeVisible();
   await expect(page.getByText('Searchable guides for every tool', { exact: false })).toBeVisible();
   await page.getByRole('textbox', { name: 'Search library guides' }).fill('48731');

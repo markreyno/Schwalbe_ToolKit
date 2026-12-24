@@ -6,6 +6,8 @@ import { createRootRoute, createRoute, createRouter, createHashHistory, Link, Ou
 import { ArrowUpRight, Forklift } from 'lucide-react';
 import { RemoteAccessPage } from '../tools/remoteAccess/RemoteAccessPage';
 import { AdministrationPage } from '../tools/administration/AdministrationPage';
+import { ToolRequestPage } from '../../shared/ToolRequestPage';
+import { toolRequestPath } from './toolRegistry';
 import { ToolHub } from '../pages/ToolHub';
 import { CounterPage } from '../tools/counter/CounterPage';
 import { PalletPage } from '../tools/pallet/PalletPage';
@@ -71,6 +73,11 @@ function NotFoundPage() {
 
 const root = createRootRoute({ component: Shell, notFoundComponent: NotFoundPage });
 const index = createRoute({ getParentRoute: () => root, path: '/', component: ToolHub });
+const requestTool = createRoute({
+  getParentRoute: () => root,
+  path: toolRequestPath,
+  component: () => <ToolRequestPage back={<Link className="back-link" to="/">← All tools</Link>} openDraft={window.toolkit.openToolRequest} />,
+});
 const counter = createRoute({ getParentRoute: () => root, path: '/tools/counter', component: CounterPage });
 const pallet = createRoute({ getParentRoute: () => root, path: '/tools/pallet', component: PalletPage });
 const raffle = createRoute({ getParentRoute: () => root, path: '/tools/raffle', component: RafflePage });
@@ -83,7 +90,7 @@ const inventory = createRoute({ getParentRoute: () => root, path: '/tools/invent
 const remoteAccess = createRoute({ getParentRoute: () => root, path: '/remote-access', component: RemoteAccessPage });
 const administration = createRoute({ getParentRoute: () => root, path: '/administration', component: AdministrationPage });
 export const router = createRouter({
-  routeTree: root.addChildren([index, counter, pallet, raffle, pickerWater, freight, palletvision, library, connectPwa, inventory, remoteAccess, administration]),
+  routeTree: root.addChildren([index, requestTool, counter, pallet, raffle, pickerWater, freight, palletvision, library, connectPwa, inventory, remoteAccess, administration]),
   history: createHashHistory(),
 });
 declare module '@tanstack/react-router' {
