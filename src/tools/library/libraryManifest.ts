@@ -2,6 +2,7 @@ export type LibraryEntry = { id: string; title: string; category: string; keywor
 
 export const libraryEntries: LibraryEntry[] = [
   { id: 'library', title: 'Library', category: 'Help', keywords: ['documentation', 'search', 'offline', 'guides'] },
+  { id: 'chatbot', title: 'Chatbot', category: 'Help', keywords: ['chat', 'assistant', 'message', 'placeholder'] },
   { id: 'connect-pwa', title: 'Connect PWA', category: 'Phone access', keywords: ['qr', 'pwa', 'install', 'tailscale', 'https', '48734'] },
   { id: 'freight-pictures', title: 'Freight Pictures', category: 'Shipping & warehouse', keywords: ['photos', 'pallet', '48731', 'upload', 'batch'] },
   { id: 'palletvision-collector', title: 'PalletVision Data Collector', category: 'Data collection', keywords: ['video', 'training', '48732', 'ffmpeg'] },

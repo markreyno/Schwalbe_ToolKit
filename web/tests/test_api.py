@@ -67,6 +67,7 @@ def test_workspace_catalog_comes_from_postgresql(client: TestClient):
     employee_ids = [tool["id"] for tool in employee_tools.json()]
     assert employee_ids == ["library", "connect-pwa", "inventory"]
     assert "freight-pictures" not in employee_ids
+    assert "chatbot" not in employee_ids
     assert "palletvision-collector" not in employee_ids
     assert client.get("/api/tools/connect-pwa").status_code == 200
     assert client.get("/api/tools/freight-pictures").status_code == 404

@@ -23,7 +23,7 @@ If Python is not on PATH, set `$env:PYTHON_PATH` to its executable before runnin
 
 The tool hub is also a React website in `web/`. It keeps the desktop hub layout. A FastAPI service reads and writes PostgreSQL: tool names, descriptions, welcome copy, and the test notification. PostgreSQL runs in Docker. The site opens on a sign-in page. Employees and administrators use that same page, and the account decides which tools appear. Administrators also see Connect PWA, PalletVision Data Collector, and Administration.
 
-Inventory Management, Library, and Connect PWA open in the browser with the same information as the desktop tools. Library shows the same guides. Connect PWA shows the live phone-hub status, QR code, reachability, and connected devices from the desktop app. The other tools still run in the desktop app.
+Inventory Management, Library, and Connect PWA open in the browser with the same information as the desktop tools. Library shows the same guides. Connect PWA shows the live phone-hub status, QR code, reachability, and connected devices from the desktop app. The other tools still run in the desktop app. The website shows the same chat box as the desktop app after sign-in.
 
 ```powershell
 cd web
@@ -146,3 +146,7 @@ python python/run_inventory.py
 ```
 
 Open that address in a browser, or enter it in Inventory Management on the desktop. `INVENTORY_DEV=1` supplies a local secret and the password `schwalbe-dev` when those two values are omitted. Do not use development mode on the warehouse network.
+
+## Chatbot
+
+Click **Chat** in the bottom-right corner of any page, type a message, and send it. Every reply is currently `I am not a feature right now, please check back`. There is no retrieval or model yet. The same chat box is on the website after sign-in.

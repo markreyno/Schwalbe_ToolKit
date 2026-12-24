@@ -14,6 +14,7 @@ import { PalletPage } from '../tools/pallet/PalletPage';
 import { RafflePage } from '../tools/raffle/RafflePage';
 import { PickerWaterPage } from '../tools/pickerWater/PickerWaterPage';
 import { InventoryPage } from '../tools/inventory/InventoryPage';
+import { ChatDock } from '../components/ChatDock';
 import { duePickers, usePickers, useToday } from '../tools/pickerWater/store';
 import { AppSidebar } from '../components/AppSidebar';
 import { SidebarProvider, useSidebar } from '../contexts/SidebarContext';
@@ -47,6 +48,7 @@ function ShellLayout() {
           </span>
         </footer>
       </div>
+      <ChatDock />
     </div>
   );
 }
