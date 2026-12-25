@@ -4,8 +4,7 @@ import { Send, X } from 'lucide-react';
 import mascot from '../assets/chatbot-mascot.jpg';
 import { api } from '../api';
 import type { SessionProfile } from '../types';
-
-export const CHATBOT_STATIC_REPLY = 'I am not a feature right now, please check back';
+import { chatReply } from '../../../shared/chatReplies';
 
 type ChatMessage = { id: number; role: 'user' | 'bot'; text: string };
 
@@ -45,7 +44,7 @@ export function ChatDock() {
     if (!text) return;
     const userId = nextId.current++;
     const botId = nextId.current++;
-    setMessages(current => [...current, { id: userId, role: 'user', text }, { id: botId, role: 'bot', text: CHATBOT_STATIC_REPLY }]);
+    setMessages(current => [...current, { id: userId, role: 'user', text }, { id: botId, role: 'bot', text: chatReply(current.length / 2) }]);
     setDraft('');
     inputRef.current?.focus();
   }

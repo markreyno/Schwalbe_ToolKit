@@ -2,7 +2,7 @@ import { test, expect, _electron as electron } from '@playwright/test';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-test('chat box stays on every page and always replies with the placeholder', async () => {
+test('chat box stays on every page and cycles through playful follow-ups', async () => {
   const testProfile = path.resolve('.cache/electron-test', randomUUID());
   const env: Record<string, string> = { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), TOOLKIT_TEST_DATA: testProfile };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -29,7 +29,7 @@ test('chat box stays on every page and always replies with the placeholder', asy
   await message.fill('Are you ready yet?');
   await message.press('Enter');
   await expect(page.getByText('Are you ready yet?', { exact: true })).toBeVisible();
-  await expect(page.getByText('I am not a feature right now, please check back', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('Can you read?', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/chatbot.png' });
   await page.getByRole('link', { name: 'Remote access' }).click();
   await expect(page.getByRole('button', { name: 'Close chat' })).toBeVisible();
@@ -38,5 +38,10 @@ test('chat box stays on every page and always replies with the placeholder', asy
   await expect(page.getByRole('heading', { name: 'Start a conversation' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Open chat' }).click();
   await expect(page.getByText('Hello there', { exact: true })).toBeVisible();
+  for (const reply of ['Why are you still talking?', 'I will peck you.']) {
+    await message.fill('Still here!');
+    await message.press('Enter');
+    await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  }
   await app.close();
 });

@@ -148,4 +148,4 @@ Run the inventory service on 127.0.0.1 port 8080 under the same host profile as 
 
 ## Chatbot
 
-Click **Chat** in the bottom-right corner of any page, type a message, and send it. Every reply is currently `I am not a feature right now, please check back`. There is no retrieval or model yet. The same chat box is on the website after sign-in.
+Click **Chat** in the bottom-right corner of any page, type a message, and send it. After the initial placeholder, the mascot cycles through playful replies from `shared/chatReplies.ts`. There is no retrieval or model yet. The same chat box is on the website after sign-in.
