@@ -556,7 +556,16 @@ html.pwa-installed [data-pwa-install] {
 .phone-inventory #areas [aria-pressed="true"] { background: var(--brand-ink); color: var(--page-bg); }
 .phone-inventory #activeBay { margin-top: 16px; font-weight: 700; }
 .phone-inventory #feedback { margin-top: 12px; }
-.phone-inventory #parts article, .phone-inventory dialog { overflow-wrap: anywhere; }
+.phone-inventory #parts article, .inv-remove-detail {
+  display: grid;
+  gap: 6px;
+  background: var(--brand-blue);
+  padding: 14px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.phone-inventory dialog { overflow-wrap: anywhere; }
 .phone-inventory #parts article { padding: 18px; margin-top: 12px; }
 .phone-inventory #parts h3 { margin: 0; font-size: 17px; }
 .phone-inventory #parts p, .phone-inventory dialog p { margin: 8px 0; line-height: 1.5; font-size: 14px; }
@@ -580,5 +589,5 @@ html.pwa-installed [data-pwa-install] {
 }
 .phone-inventory dialog::backdrop { background: color-mix(in srgb, var(--brand-ink) 48%, transparent); }
 .phone-inventory dialog .primary { width: auto; margin: 0; }
-.phone-inventory dialog nav { margin: 16px 0 0; }
+.phone-inventory dialog nav { margin: 16px 0 0; flex-wrap: wrap; }
 .phone-inventory #math { font-weight: 700; }

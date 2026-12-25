@@ -14,7 +14,7 @@ test('phone counts switch bays, retry scans, edit packages and lock matching par
   await page.route('https://hub.test/**', async route => {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
-    const files: Record<string, string> = { '/inventory': 'inventory.html', '/inventory.js': 'inventory.js', '/inventory.queue.js': 'inventory.queue.js', '/hub.css': 'hub.css' };
+    const files: Record<string, string> = { '/inventory': 'inventory.html', '/inventory.js': 'inventory.js', '/inventory.confirm.js': 'inventory.confirm.js', '/inventory.queue.js': 'inventory.queue.js', '/hub.css': 'hub.css' };
     if (files[pathname]) return route.fulfill({ path: path.resolve('electron/connectPwa', files[pathname]) });
     if (!pathname.startsWith('/api/phone-inventory/')) return route.abort();
     if (pathname.endsWith('/login')) {
@@ -41,7 +41,11 @@ test('phone counts switch bays, retry scans, edit packages and lock matching par
         version: 1, pieces, editable: true, scanned_at: new Date().toISOString() });
       return route.fulfill({ json: { part_number: '11159055.01', bay: body.bay, quantity: pieces, pieces } });
     }
-    if (pathname.endsWith('/scans/test-0')) {
+    if (pathname.endsWith('/scans/test-1')) {
+      expect(request.method()).toBe('PATCH');
+      expect(request.postDataJSON()).toEqual({ action: 'remove', version: 1 });
+      scans.pop();
+    } else if (pathname.endsWith('/scans/test-0')) {
       expect(request.method()).toBe('PATCH');
       expect(request.postDataJSON()).toEqual({ packages: 20, version: 1 });
       scans[0].packages = 20;
@@ -93,5 +97,17 @@ test('phone counts switch bays, retry scans, edit packages and lock matching par
   await expect(page.getByRole('button', { name: 'Edit scan' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Unlock SKU' }).click();
   await expect(page.getByRole('button', { name: 'Edit scan' })).toHaveCount(2);
+  const minus = page.getByRole('button', { name: /Remove scan of/ }).first();
+  await minus.click();
+  const removal = page.getByRole('dialog', { name: 'Remove scan?' });
+  await expect(removal).toContainText('Bay 2');
+  await expect(removal.getByText('Cancel')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(removal).toBeHidden();
+  await expect(page.getByText('201/201')).toBeVisible();
+  await minus.click();
+  await removal.getByText('Remove scan', { exact: true }).click();
+  await expect(page.getByText('200/201')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Remove scan/ })).toHaveCount(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

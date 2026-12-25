@@ -109,6 +109,12 @@ class ScanEditIn(BaseModel):
     version: int = Field(ge=1)
 
 
+class ScanRemoveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal["remove"]
+    version: int = Field(ge=1)
+
+
 class BayScanIn(BaseModel):
     counter_id: Optional[str] = None
     part_number: Optional[str] = None
@@ -502,8 +508,9 @@ def create_app(settings, engine=None, *, standalone=False):
         return service.import_list_expected(db, admin, list_id, content)
 
     @app.patch("/api/count-lists/{list_id}/scans/{scan_id}")
-    def edit_scan(list_id: str, scan_id: str, body: ScanEditIn, user: User = Depends(current_user), db=Depends(get_db)):
-        return service.edit_scan(db, user, list_id, scan_id, body.packages, body.version)
+    def edit_scan(list_id: str, scan_id: str, body: ScanEditIn | ScanRemoveIn, user: User = Depends(current_user), db=Depends(get_db)):
+        packages = None if isinstance(body, ScanRemoveIn) else body.packages
+        return service.edit_scan(db, user, list_id, scan_id, packages, body.version)
 
     @app.post("/api/count-lists/{list_id}/scan")
     def bay_scan(list_id: str, body: BayScanIn, user: User = Depends(current_user), db=Depends(get_db)):

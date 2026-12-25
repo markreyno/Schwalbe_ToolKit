@@ -318,6 +318,60 @@ footer > span:last-child { display: flex; gap: 8px; align-items: center; font-we
 .admin-confirm { background: #f4f7f8; border-radius: 10px; padding: 14px; }
 .admin-block pre { white-space: pre-wrap; background: #f4f7f8; padding: 12px; border-radius: 8px; font-size: 12px; }
 
+.inv-remove-dialog {
+  width: min(420px, 92vw);
+  padding: 24px;
+  border-radius: 14px;
+  border: 1px solid var(--border-default);
+  color: var(--brand-ink);
+  overflow-wrap: anywhere;
+}
+.inv-remove-dialog::backdrop { background: color-mix(in srgb, var(--brand-ink) 48%, transparent); }
+.inv-remove-dialog h2 { margin: 0; font-size: 21px; }
+.inv-remove-dialog p { margin: 12px 0; line-height: 1.5; }
+.inv-remove-dialog .inv-actions { display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
+.inv-remove-dialog button { min-height: 44px; }
+.inv-remove-detail {
+  display: grid;
+  gap: 6px;
+  background: var(--brand-blue);
+  padding: 14px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.inv-admin-scans { margin-top: 8px; white-space: normal; }
+.inv-admin-scans summary { cursor: pointer; font-weight: 600; }
+.inv-admin-scans > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 230px;
+  border-top: 1px solid var(--border-default);
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.inv-admin-scans small { display: block; margin: 4px 0; color: var(--text-secondary); }
+.inv-admin-scans strong { overflow-wrap: anywhere; }
+.inv-admin-scans button { min-width: 44px; min-height: 44px; }
+
+.inv-recount + .inv-actions {
+  margin-top: 20px;
+  gap: 12px 16px;
+}
+
+.inv-row-actions > span:has(+ button) {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.inv-row-actions > span > small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.45;
+}
+
 .inv-stack { display: grid; gap: 16px; margin-top: 22px; }
 .inv-panel { background: #fff; border: 1px solid #d6e1e7; border-radius: 14px; padding: 22px; margin-top: 22px; }
 .inv-stack .inv-panel { margin-top: 0; }

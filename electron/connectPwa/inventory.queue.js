@@ -1,3 +1,5 @@
+import { confirmRemoval } from './inventory.confirm.js';
+
 // Persist each request before sending it. Separate keys keep tabs from overwriting
 // each other, and the server receipt makes a lost acknowledgement safe to retry.
 export function prepareScan(items, area, bay, code, key) {
@@ -116,8 +118,9 @@ export function openQueue(counter, list, send, changed, saved, refresh) {
       if (!waiting) void sync();
     },
     retry: () => sync(true),
-    dismiss(row) {
-      if (!running && row.error && rows.includes(row) && window.confirm('Remove this rejected scan from this device? ' + describe(row.scan))) {
+    async dismiss(row) {
+      if (running || !row.error || !rows.includes(row)) return;
+      if (await confirmRemoval(row.scan) && !stopped && !running && row.error && rows.includes(row)) {
         remove(row);
         report();
       }

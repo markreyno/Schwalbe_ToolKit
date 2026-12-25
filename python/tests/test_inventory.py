@@ -299,6 +299,70 @@ class InventoryApiTests(unittest.TestCase):
             "area": "WH1_BS", "bay": "1", "code": "T-100", "mode": "auto", "idempotency_key": "duplicate-worker"})
         self.assertEqual(duplicate.status_code, 409)
 
+    def test_admin_removes_other_counters_scans(self):
+        self.add_product("T-100", qty=3)
+        url = "/api/count-lists/" + self.open_list(["T-100"], hide=False)["id"]
+        admin = self.auth(self.admin)
+        employee = self.auth(self.employee())
+        for i, code in enumerate(["1", "T-100", "T-100", "T-100"]):
+            self.client.post(url + "/scan", headers=employee, json=dict(
+                area="WH1_BS", bay="1", code=code, mode="auto", idempotency_key=f"admin-remove-{i}")).raise_for_status()
+        def item(headers):
+            return self.client.get(url, headers=headers).json()["items"][0]
+        self.assertNotIn("counter_name", item(employee)["scans"][0])
+        logs = item(admin)["scans"]
+        self.assertTrue(logs[0]["counter_name"])
+        paths = [url + "/scans/" + log["id"] for log in logs]
+        remove = dict(action="remove", version=1)
+        self.assertEqual(self.client.patch(paths[0], headers=admin, json=dict(packages=2, version=1)).status_code, 403)
+        self.client.patch(paths[0], headers=admin, json=remove).raise_for_status()
+        self.assertEqual(item(employee)["actual_qty"], 2)
+        self.client.post(url + "/review", headers=admin).raise_for_status()
+        self.assertEqual(self.client.patch(paths[1], headers=employee, json=remove).status_code, 409)
+        self.client.patch(paths[1], headers=admin, json=remove).raise_for_status()
+        self.assertEqual(item(admin)["actual_qty"], 1)
+        self.client.post(url + "/approve", headers=admin).raise_for_status()
+        self.assertEqual(self.client.patch(paths[2], headers=admin, json=remove).status_code, 409)
+
+    def test_remove_scan(self):
+        self.add_product("T-100", qty=1)
+        url = "/api/count-lists/" + self.open_list(["T-100"], hide=False)["id"]
+        headers = self.auth(self.employee())
+        other = self.auth(self.employee("another"))
+
+        def scan(code, key):
+            self.client.post(url + "/scan", headers=headers, json=dict(
+                area="WH2_BS", bay="1", code=code, mode="auto", idempotency_key=key)).raise_for_status()
+
+        def item():
+            return self.client.get(url, headers=headers).json()["items"][0]
+
+        scan("1", "remove-bay-1")
+        scan("T-100", "remove-first")
+        scan("T-100", "remove-second")
+        first, second = item()["scans"]
+        path = url + "/scans/" + first["id"]
+        remove = dict(action="remove", version=1)
+        self.assertEqual(self.client.patch(path, headers=other, json=remove).status_code, 403)
+        self.client.patch(path, headers=headers, json=dict(packages=20, version=1)).raise_for_status()
+        self.assertEqual(self.client.patch(path, headers=headers, json=remove).status_code, 409)
+        self.client.patch(path, headers=headers, json=dict(remove, version=2)).raise_for_status()
+        self.assertEqual(item()["actual_qty"], 1)
+        self.assertEqual(item()["scans"], [second])
+        path = url + "/scans/" + second["id"]
+        part = dict(part_number="T-100")
+        self.client.post(url + "/lock", headers=headers, json=part).raise_for_status()
+        self.assertEqual(self.client.patch(path, headers=headers, json=remove).status_code, 409)
+        self.client.post(url + "/unlock", headers=headers, json=part).raise_for_status()
+        self.client.patch(path, headers=headers, json=remove).raise_for_status()
+        self.assertEqual(self.client.patch(path, headers=headers, json=remove).status_code, 404)
+        self.assertFalse(item()["counted"])
+        self.assertEqual(item()["scans"], [])
+        scan("T-100", "remove-second")
+        self.assertFalse(item()["counted"])
+        scan("T-100", "remove-third")
+        self.assertEqual(item()["actual_qty"], 1)
+
     def test_individual_scan_edits(self):
         label = dict(barcode="PACK10", product_name="Marathon", description="HS498", part_number="A", pieces=10)
         self.client.post("/api/products/labels", headers=self.auth(self.admin), json=label).raise_for_status()

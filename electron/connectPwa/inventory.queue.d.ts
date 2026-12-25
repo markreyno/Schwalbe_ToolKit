@@ -9,4 +9,4 @@ export function describe(scan: Scan): string;
 export function prepareScan(items: Item[], area: string, bay: string, code: string, key: string): Scan;
 export function openQueue<T>(counter: string, list: string, send: (scan: Scan) => Promise<T>,
   changed: (state: QueueState) => void, saved: (result: T, scan: Scan) => void, refresh: () => void):
-  { add(scan: Scan): void; retry(): Promise<void>; dismiss(row: Row): void; stop(): void };
+  { add(scan: Scan): void; retry(): Promise<void>; dismiss(row: Row): Promise<void>; stop(): void };

@@ -49,6 +49,7 @@ export function placeLabel(row: CountLocation) {
 }
 
 export type BayScanLog = {
+  counter_name?: string;
   id: string;
   area: string;
   bay: string;

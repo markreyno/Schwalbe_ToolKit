@@ -133,7 +133,7 @@ export function BayCountPage({ listId, session }: { listId: string; session: Ses
     render: row => (
       <div className="inv-row-actions">
         {row.locked && <span><span className="inv-status inv-status--approved">Locked</span>
-          {row.locked_at && <small><br />Matched {formatWhen(row.locked_at)}</small>}
+          {row.locked_at && <small>Matched {formatWhen(row.locked_at)}</small>}
         </span>}
         {(row.locked ? row.can_unlock : row.can_lock) ? (
           <button className="inv-secondary" type="button" disabled={busy || list.isFetching}

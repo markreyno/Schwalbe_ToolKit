@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { AdminScanHistory, type AdminScan } from "../../../shared/AdminScanHistory";
 import { downloadCount, request } from "./api";
 import { DataExplorer, type ExplorerColumn } from "./DataExplorer";
 import { Banners, useAction } from "./feedback";
@@ -240,6 +241,20 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       rememberList(result);
       formElement.reset();
       setNotice(`List expected quantities updated. ${result.import.updated} changed, ${result.import.unchanged} unchanged, ${result.import.skipped_locked} locked ${result.import.skipped_locked === 1 ? "SKU" : "SKUs"} kept, ${result.import.skipped} skipped.`);
+    });
+  }
+
+  function removeScan(listId: string, scan: AdminScan, fromReview = false) {
+    void run(async () => {
+      const path = `/api/count-lists/${listId}`;
+      await request(session, `${path}/scans/${scan.id}`, {
+        method: "PATCH", json: { action: "remove", version: scan.version },
+      });
+      const updated = await request<CountList>(session, path);
+      if (fromReview) setReview(updated);
+      else setListDetail(updated);
+      await refreshLists();
+      setNotice(`Removed ${scan.packages * scan.pieces} pieces from ${scan.area}, bay ${scan.bay}.`);
     });
   }
 
@@ -670,7 +685,10 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                       <tr key={item.part_number}>
                         <td>{item.part_number}</td>
                         <td>{item.description}</td>
-                        <td>{item.counted ? item.actual_qty : "Not counted"}</td>
+                        <td>{item.counted ? item.actual_qty : "Not counted"}
+                          <AdminScanHistory scans={item.scans} part={item.part_number} locked={item.locked}
+                            approved={detail.status === "approved"} busy={busy} onRemove={scan => removeScan(detail.id, scan)} />
+                        </td>
                         <td>
                           {item.locked || frozen ? item.expected_qty : (
                             <div className="inv-expected-edit">
@@ -685,7 +703,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                           )}
                         </td>
                         <td className="inv-row-actions">
-                          {item.locked ? <span><span className="inv-status inv-status--approved">Locked</span>{item.locked_at && <small><br/>Matched {formatWhen(item.locked_at)}{item.locked_by_name && ' · ' + item.locked_by_name}</small>}</span> : null}
+                          {item.locked ? <span><span className="inv-status inv-status--approved">Locked</span>{item.locked_at && <small>Matched {formatWhen(item.locked_at)}{item.locked_by_name && ' · ' + item.locked_by_name}</small>}</span> : null}
                           {item.can_lock && !frozen && <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockListPart(row.id, item.part_number)}>Lock SKU</button>}
                           {item.locked && !frozen && <button type="button" className="inv-secondary" disabled={busy} onClick={() => unlockListPart(row.id, item.part_number)}>Unlock</button>}
                         </td>
@@ -788,8 +806,11 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       <label>Count list<select value={review?.id || ""} onChange={event => loadReview(event.target.value)}><option value="">Choose a list</option>{lists.map(list => <option key={list.id} value={list.id}>{list.name} · {list.status}</option>)}</select></label>
       {review && <>
         <div className="inv-kpis"><div><strong>{review.totals?.counted ?? 0}</strong><span>counted</span></div><div><strong>{review.totals?.uncounted ?? 0}</strong><span>still open</span></div><div><strong>{review.totals?.discrepancies ?? 0}</strong><span>discrepancies</span></div></div>
-        <div className="inv-table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Lock</th><th>Locations</th><th>Teams</th></tr></thead><tbody>{(review.items || []).map(item => <tr key={item.part_number}><td><input type="checkbox" checked={checked.includes(item.part_number)} onChange={event => setChecked(current => event.target.checked ? [...current, item.part_number] : current.filter(part => part !== item.part_number))} aria-label={`Recount ${item.part_number}`}/></td><td>{item.part_number}</td><td>{item.description}</td><td>{item.expected_qty}</td><td>{item.counted ? item.actual_qty : "—"}</td><td className={item.variance ? "inv-bad" : ""}>{item.counted ? item.variance : "—"}</td><td className="inv-row-actions">{item.locked ? <><span><span className="inv-status inv-status--approved">Locked</span>{item.locked_at && <small><br/>Matched {formatWhen(item.locked_at)}{item.locked_by_name && ' · ' + item.locked_by_name}</small>}</span>{review.status !== "approved" && <button type="button" className="inv-secondary" disabled={busy} onClick={() => unlockListPart(review.id, item.part_number, true)}>Unlock</button>}</> : item.can_lock && review.status !== "approved" ? <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockListPart(review.id, item.part_number, true)}>Lock SKU</button> : "—"}</td><td>{item.locations.map(placeLabel).join(", ")}</td><td>{item.teams.join(", ")}</td></tr>)}</tbody></table></div>
-        <form onSubmit={recount}><label>Reason for recount<input value={reason} onChange={event => setReason(event.target.value)} required/></label><button className="inv-secondary" type="submit" disabled={busy}>Request recount for checked parts</button></form>
+        <div className="inv-table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Lock</th><th>Locations</th><th>Teams</th></tr></thead><tbody>{(review.items || []).map(item => <tr key={item.part_number}><td><input type="checkbox" checked={checked.includes(item.part_number)} onChange={event => setChecked(current => event.target.checked ? [...current, item.part_number] : current.filter(part => part !== item.part_number))} aria-label={`Recount ${item.part_number}`}/></td><td>{item.part_number}</td><td>{item.description}</td><td>{item.expected_qty}</td><td>{item.counted ? item.actual_qty : "—"}
+          <AdminScanHistory scans={item.scans} part={item.part_number} locked={item.locked}
+            approved={review.status === "approved"} busy={busy} onRemove={scan => removeScan(review.id, scan, true)} />
+        </td><td className={item.variance ? "inv-bad" : ""}>{item.counted ? item.variance : "—"}</td><td className="inv-row-actions">{item.locked ? <><span><span className="inv-status inv-status--approved">Locked</span>{item.locked_at && <small>Matched {formatWhen(item.locked_at)}{item.locked_by_name && ' · ' + item.locked_by_name}</small>}</span>{review.status !== "approved" && <button type="button" className="inv-secondary" disabled={busy} onClick={() => unlockListPart(review.id, item.part_number, true)}>Unlock</button>}</> : item.can_lock && review.status !== "approved" ? <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockListPart(review.id, item.part_number, true)}>Lock SKU</button> : "—"}</td><td>{item.locations.map(placeLabel).join(", ")}</td><td>{item.teams.join(", ")}</td></tr>)}</tbody></table></div>
+        <form className="inv-recount" onSubmit={recount}><label>Reason for recount<input value={reason} onChange={event => setReason(event.target.value)} required/></label><button className="inv-secondary" type="submit" disabled={busy}>Request recount for checked parts</button></form>
         <div className="inv-actions">
           {review.status === "open" && <button type="button" className="inv-secondary" disabled={busy} onClick={() => send("/review", "Count list sent for review.")}>Send for review</button>}
           {(review.status === "open" || review.status === "review") && <button type="button" className="inv-primary" disabled={busy} onClick={() => send("/approve", "Count approved.")}>Approve count</button>}

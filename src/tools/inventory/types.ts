@@ -49,6 +49,7 @@ export function placeLabel(row: CountLocation) {
 }
 
 export type CountItem = {
+  scans?: import("../../../shared/AdminScanHistory").AdminScan[];
   part_number: string;
   description: string;
   counted: boolean;

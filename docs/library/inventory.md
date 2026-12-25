@@ -52,6 +52,8 @@ Open the list when the team should start. Send it for review to stop new entries
 
 Request a recount for the parts that need to be counted again. That clears their submitted quantities and reopens the list. The old lines stay in the audit history and in the export's count-line sheet, marked voided.
 
+Administrators can expand the scan count under **Counted** in **Lists** or **Review**. Choose **−** to remove a scan by any employee. Check the employee, location and quantity before confirming. Unlock locked parts first. Approved lists are read-only.
+
 ## Count together across warehouses
 
 Each team signs in with its own employee account in the browser or phone PWA and opens the same list. Split the work by area or bay. WH1 BS bay 1 and WH2 BS bay 1 are distinct locations. Their scans add to the same part total, and each counter edits their own scans. To prevent duplicate counts, only one employee can count a given part in the same area and bay. Confirm all teams have finished that part before locking it. Locking a part stops further scans of that part across all areas on this list.
@@ -73,7 +75,7 @@ Check rejected scans with your team before removing or retrying them. Wait for a
 
 The **Counted** column shows pieces counted against expected pieces, such as **20/100**, or just the counted quantity for blind lists. Each scan appears under its part, newest first. Choose **Edit** on your own scan to change the number of singles or boxes. Enter the total number of packages represented by that one scan. For example, 20 boxes × 10 pieces adds 200 pieces to the count. Other scans stay unchanged. Choose **Save** to apply the correction.
 
-If a scan cannot be confirmed, use **Retry scan** to avoid counting the same submission twice. For mistakes, ask an administrator to review the part and request a recount.
+For a duplicate or mistaken scan, choose **−** next to your saved entry. Check the part, bay and quantity before confirming. This removes all pieces represented by that entry. Use **Edit** for a partial correction. Wait for pending scans to sync and unlock the part first if needed.
 
 ### Confirm a matching count
 

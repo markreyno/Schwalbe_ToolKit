@@ -1,4 +1,5 @@
-import { describe, openQueue, prepareScan } from './inventory.queue.js';
+import { confirmRemoval } from './inventory.confirm.js';
+import { describe, openQueue, prepareScan } from './inventory.queue.js?counts=5';
 
 const el = id => document.getElementById(id);
 const value = id => el(id).value.trim();
@@ -184,7 +185,13 @@ function render(detail) {
         row.append(node('strong', log.area + ' · Bay ' + log.bay),
           node('small', new Date(log.scanned_at).toLocaleString() + (log.code ? ' · ' + log.code : '')),
           node('p', log.packages + ' × ' + log.pieces + ' = ' + log.packages * log.pieces + ' pcs'));
-        if (log.editable && !item.locked) row.append(button('Edit scan', () => edit(item, log)));
+        if (log.editable && !item.locked) {
+          const actions = node('nav', '');
+          const remove = button('−', () => removeScan(item, log));
+          remove.setAttribute('aria-label', 'Remove scan of ' + item.part_number + ' at ' + log.area + ' bay ' + log.bay);
+          actions.append(remove, button('Edit scan', () => edit(item, log)));
+          row.append(actions);
+        }
         history.append(row);
       }
       card.append(history);
@@ -201,6 +208,17 @@ async function refresh() {
     items = detail.items;
     render(detail);
   }
+}
+
+async function removeScan(item, log) {
+  const listId = selected;
+  if (!(await confirmRemoval(log, item.part_number)) || selected !== listId) return;
+  run(async () => {
+    await request('count-lists/' + selected + '/scans/' + log.id,
+      { action: 'remove', version: log.version }, 'PATCH');
+    notice('Scan removed.');
+    await refresh();
+  });
 }
 
 function edit(item, log) {

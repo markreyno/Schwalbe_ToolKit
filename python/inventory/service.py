@@ -688,6 +688,24 @@ def show_expected_for(actor, count_list):
     return actor.role == "admin" or not count_list.hide_expected
 
 
+def _scan_histories(db, actor, count_list):
+    histories = {}
+    scans = db.execute(select(BayScan, CountEntry.part_number, Location.barcode, Location.area, User.display_name)
+        .join(CountEntry, BayScan.entry_id == CountEntry.id)
+        .join(Location, CountEntry.location_id == Location.id)
+        .outerjoin(User, BayScan.user_id == User.id)
+        .where(CountEntry.count_list_id == count_list.id, CountEntry.status == "submitted")
+        .order_by(BayScan.scanned_at, BayScan.id))
+    for scan, part, bay, area, name in scans:
+        histories.setdefault(part, []).append({
+            **({"counter_name": name or "Former employee"} if actor.role == "admin" else {}),
+            "id": scan.id, "code": scan.code, "bay": bay, "area": AREAS[area]["label"],
+            "pieces": scan.pieces, "packages": scan.packages, "version": scan.version,
+            "scanned_at": iso(scan.scanned_at), "editable": scan.user_id == actor.id and count_list.status == "open",
+        })
+    return histories
+
+
 def progress_payload(db, actor, count_list):
     items, entries, locations, sessions = _load_count_context(db, count_list)
     summarized, totals = summarize_parts(items, entries, locations, sessions)
@@ -698,7 +716,9 @@ def progress_payload(db, actor, count_list):
         names = {user.id: user.display_name for user in db.scalars(select(User).where(User.id.in_(ids)))}
     show_expected = show_expected_for(actor, count_list)
     visible = [_visible_item(item, show_expected) for item in summarized]
+    histories = _scan_histories(db, actor, count_list)
     for row in visible:
+        row["scans"] = histories.get(row["part_number"], [])
         match = locked.get(row["part_number"])
         if match:
             row["locked_at"] = iso(match.locked_at)
@@ -801,20 +821,7 @@ def get_count_list(db, actor, list_id):
     parts = [item["part_number"] for item in result["items"]]
     products = db.scalars(select(Product).options(selectinload(Product.barcodes)).where(Product.part_number.in_(parts)))
     catalog = {p.part_number: p for p in products}
-    histories = {}
-    scans = db.execute(select(BayScan, CountEntry.part_number, Location.barcode, Location.area)
-        .join(CountEntry, BayScan.entry_id == CountEntry.id)
-        .join(Location, CountEntry.location_id == Location.id)
-        .where(CountEntry.count_list_id == list_id, CountEntry.status == "submitted")
-        .order_by(BayScan.scanned_at, BayScan.id))
-    for scan, part, bay, area in scans:
-        histories.setdefault(part, []).append({
-            "id": scan.id, "code": scan.code, "bay": bay, "area": AREAS[area]["label"],
-            "pieces": scan.pieces, "packages": scan.packages, "version": scan.version,
-            "scanned_at": iso(scan.scanned_at), "editable": scan.user_id == actor.id and count_list.status == "open",
-        })
     for item in result["items"]:
-        item["scans"] = histories.get(item["part_number"], [])
         product = catalog.get(item["part_number"])
         if product:
             item["product_name"] = product.product_name
@@ -1169,18 +1176,39 @@ def restore_scan_history(db):
 
 def edit_scan(db, actor, list_id, scan_id, packages, version):
     count_list = _lock_list(db, list_id)
-    if count_list.status != "open":
+    admin_removal = packages is None and actor.role == "admin"
+    if count_list.status != "open" and not (admin_removal and count_list.status == "review"):
         raise ApiError(409, "This list is no longer open for counting.")
     scan = db.get(BayScan, scan_id)
     entry = db.get(CountEntry, scan.entry_id) if scan else None
     if not entry or entry.count_list_id != list_id or entry.status != "submitted":
         raise ApiError(404, "This scan is no longer on the list.")
-    if scan.user_id != actor.id:
+    if scan.user_id != actor.id and not admin_removal:
         raise ApiError(403, "You can only edit your own scans.")
     if _list_item(db, count_list, entry.part_number).locked:
         raise ApiError(409, "This part is locked.")
     if version != scan.version:
         raise ApiError(409, "This scan has changed. Refresh the list and check the quantity.")
+    if packages is None:
+        location = db.get(Location, entry.location_id)
+        removed = scan.packages * scan.pieces
+        remaining = entry.quantity - removed
+        if remaining < 0:
+            raise ApiError(409, "The scan exceeds the recorded quantity. Check this bay.")
+        if remaining:
+            entry.quantity = remaining
+            db.delete(scan)
+        else:
+            # Keep the original line for reconciliation, freeing the bay for a rescan.
+            entry.status = "voided"
+        result = {"scan_id": scan.id, "part_number": entry.part_number, "area": location.area,
+                  "bay": location.barcode, "quantity": remaining}
+        record_audit(db, actor, "count.scan.remove", "count_list", list_id,
+                     f"Removed {scan.packages} × {scan.pieces} of {entry.part_number} at {location.area} bay {location.barcode}.",
+                     before={"counter_id": scan.user_id, "packages": scan.packages, "pieces": scan.pieces, "code": scan.code,
+                             "scanned_at": iso(scan.scanned_at)}, after=result)
+        db.flush()
+        return result
     previous = scan.packages
     quantity = entry.quantity + (packages - previous) * scan.pieces
     if quantity > 1_000_000:

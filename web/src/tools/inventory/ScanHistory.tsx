@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { confirmRemoval } from '../../../../electron/connectPwa/inventory.confirm.js';
 import { request } from './api';
 import type { BayScanLog, CountItem, Session } from './types';
 
@@ -25,6 +26,22 @@ export function ScanHistory({ item, session, path, editing, disabled, onEdit, cl
     if (editingHere) return () => clearEditing('');
   }, [editingHere, clearEditing]);
 
+  async function remove(scan: BayScanLog) {
+    if (disabled || saving || !(await confirmRemoval(scan, item.part_number))) return;
+    setSaving(true);
+    setError('');
+    try {
+      await request(session, path + '/scans/' + scan.id, {
+        method: 'PATCH', json: { action: 'remove', version: scan.version },
+      });
+      await refresh();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not remove this scan.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function save(event: FormEvent, scan: BayScanLog) {
     event.preventDefault();
     if (saving || editing !== scan.id) return;
@@ -46,6 +63,7 @@ export function ScanHistory({ item, session, path, editing, disabled, onEdit, cl
   return (
     <section className="inv-scan-history" aria-label={'Scans for ' + item.part_number}>
       <strong>{scans.length} {scans.length === 1 ? 'scan' : 'scans'} · {item.actual_qty} {item.actual_qty === 1 ? 'piece' : 'pieces'} counted</strong>
+      {!editingHere && error && <p className="inv-banner error" role="alert">{error}</p>}
       <ol reversed>
         {scans.slice().reverse().map(scan => {
           const active = editing === scan.id;
@@ -70,13 +88,18 @@ export function ScanHistory({ item, session, path, editing, disabled, onEdit, cl
                     <button key="save" type="submit" className="inv-primary" disabled={saving || item.locked}>Save</button>
                     <button type="button" className="inv-secondary" disabled={saving} onClick={() => onEdit('')}>Cancel</button>
                   </> : scan.editable && !item.locked && (
-                    <button key="edit" type="button" className="inv-secondary" disabled={disabled} onClick={event => {
+                    <>
+                    <button type="button" className="inv-secondary" title="Remove scan"
+                      aria-label={`Remove scan of ${item.part_number} at ${scan.area} bay ${scan.bay}`}
+                      disabled={disabled || saving} onClick={() => void remove(scan)}>−</button>
+                    <button key="edit" type="button" className="inv-secondary" disabled={disabled || saving} onClick={event => {
                       event.preventDefault();
                       setVersion(scan.version);
                       setDraft(String(scan.packages));
                       setError('');
                       onEdit(scan.id);
                     }}>Edit</button>
+                    </>
                   )}
                 </span>
               </form>
