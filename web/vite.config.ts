@@ -6,7 +6,8 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 export default defineConfig({
   plugins: [react()],
-  resolve: { dedupe: ["react", "react-dom"] },
+  // Resolve imports from ../shared against the website's own installation.
+  resolve: { dedupe: ['react', 'react-dom', 'lucide-react'] },
   server: {
     host: '127.0.0.1',
     port: 5174,
