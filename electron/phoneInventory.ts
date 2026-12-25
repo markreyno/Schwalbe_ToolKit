@@ -10,12 +10,14 @@ export async function phoneInventory(req: IncomingMessage, res: ServerResponse, 
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(JSON.stringify(data));
   }
-  const post = req.method === 'POST';
-  const allowed = post
-    ? /^(login|logout|locations\/scan|count-lists\/[a-f0-9-]{36}\/entries)$/
-    : /^count-lists(\/[a-f0-9-]{36})?$/;
-  if ((!post && req.method !== 'GET') || !allowed.test(path)) return reply(404, { error: 'Unknown inventory action.' });
-  if (post && (req.headers.origin !== 'https://' + req.headers.host || req.headers['content-type'] !== 'application/json')) {
+  const write = req.method === 'POST' || req.method === 'PATCH';
+  const allowed = req.method === 'PATCH'
+    ? /^count-lists\/[a-f0-9-]{36}\/scans\/[a-f0-9-]{36}$/
+    : req.method === 'POST'
+      ? /^(login|logout|count-lists\/[a-f0-9-]{36}\/(scan|lock|unlock))$/
+      : /^count-lists(\/[a-f0-9-]{36})?$/;
+  if ((!write && req.method !== 'GET') || !allowed.test(path)) return reply(404, { error: 'Unknown inventory action.' });
+  if (write && (req.headers.origin !== 'https://' + req.headers.host || req.headers['content-type'] !== 'application/json')) {
     return reply(403, { error: 'Open Inventory from the phone hub.' });
   }
   const token = req.headers.cookie?.match(/(?:^|;\s*)phone_inventory=([\w-]+)(?:;|$)/)?.[1];
@@ -25,7 +27,7 @@ export async function phoneInventory(req: IncomingMessage, res: ServerResponse, 
   if (token && path !== 'login') headers['x-toolkit-admin-session'] = token;
   let body;
   try {
-    if (post) body = JSON.stringify(await read());
+    if (write) body = JSON.stringify(await read());
   } catch {
     return reply(400, { error: 'Invalid inventory request.' });
   }
@@ -44,10 +46,16 @@ export async function phoneInventory(req: IncomingMessage, res: ServerResponse, 
       res.setHeader('Set-Cookie', cookie + '=' + session + '; Max-Age=28800; ' + flags);
       return reply(200, {});
     }
-    if (path === 'locations/scan') return reply(200, { barcode: data.barcode, area: data.area, storage: data.storage, warning: data.warning });
-    if (!post && path !== 'count-lists') {
+    if (path.endsWith('/lock') || path.endsWith('/unlock')) return reply(200, {});
+    if (!write && path !== 'count-lists') {
       if (data.status !== 'open') return reply(409, { error: 'This list is no longer open.' });
-      return reply(200, { items: data.items.map(({ part_number, description, locked }: Record<string, unknown>) => ({ part_number, description, locked })) });
+      const items = data.items.map((item: Record<string, unknown>) => ({
+        part_number: item.part_number, product_name: item.product_name, description: item.description,
+        barcodes: item.barcodes, actual_qty: item.actual_qty, scans: item.scans,
+        locked: item.locked, locked_at: item.locked_at, can_unlock: item.can_unlock,
+        ...(data.show_expected ? { expected_qty: item.expected_qty, can_lock: item.can_lock } : {})
+      }));
+      return reply(200, { items, show_expected: data.show_expected });
     }
     return reply(200, data);
   } catch {

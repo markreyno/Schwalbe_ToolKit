@@ -545,3 +545,40 @@ html.pwa-installed [data-pwa-install] {
   overflow-wrap: anywhere;
 }
 .phone-inventory .problem { border-left: 4px solid var(--status-warn); }
+
+.phone-inventory #areas {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+.phone-inventory #areas small { margin: 3px 0 0; color: inherit; font-weight: 400; }
+.phone-inventory #areas [aria-pressed="true"] { background: var(--brand-ink); color: var(--page-bg); }
+.phone-inventory #activeBay { margin-top: 16px; font-weight: 700; }
+.phone-inventory #feedback { margin-top: 12px; }
+.phone-inventory #parts article, .phone-inventory dialog { overflow-wrap: anywhere; }
+.phone-inventory #parts article { padding: 18px; margin-top: 12px; }
+.phone-inventory #parts h3 { margin: 0; font-size: 17px; }
+.phone-inventory #parts p, .phone-inventory dialog p { margin: 8px 0; line-height: 1.5; font-size: 14px; }
+.phone-inventory .stock-header { margin: 24px 0 0; }
+.phone-inventory .stock-header h2 { font-size: 20px; }
+.phone-inventory .count-total {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--brand-blue);
+  font-variant-numeric: tabular-nums;
+}
+.phone-inventory summary { padding: 14px 0 4px; min-height: 44px; font-weight: 650; cursor: pointer; }
+.phone-inventory details section { margin: 12px 0 0 8px; padding: 8px 0 8px 12px; border-left: 3px solid var(--brand-blue); }
+.phone-inventory #parts button { margin-top: 10px; }
+.phone-inventory dialog {
+  width: min(380px, 92vw);
+  padding: 20px;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.phone-inventory dialog::backdrop { background: color-mix(in srgb, var(--brand-ink) 48%, transparent); }
+.phone-inventory dialog .primary { width: auto; margin: 0; }
+.phone-inventory dialog nav { margin: 16px 0 0; }
+.phone-inventory #math { font-weight: 700; }

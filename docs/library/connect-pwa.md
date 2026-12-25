@@ -23,9 +23,9 @@ If Android shows “already installed” but **Open app** does nothing after an 
 
 ## Inventory Management
 
-Run the Toolkit website and inventory services on the desktop. On the phone, open **Inventory Management** and sign in with your employee email and password. Choose a list opened by an administrator. Enter the team name and both counters, then choose the area and enter the location barcode. New barcodes are registered when you submit. For bulk racks, enter a pallet ID.
+Run the Toolkit website and inventory services on the desktop. Open **Inventory Management** on the phone and sign in with your employee account. Choose an open list and a warehouse area. Scan a bay, then scan products. Scan another bay to switch. For damaged labels, type in the same field and press Enter. Use **Reference photo** to preview a label locally. Photos are not uploaded or automatically counted.
 
-Use **Take a reference photo** to check a label while entering the SKU and quantity in pieces. The photo stays on your device. The app does not yet recognize labels or count bundles. Check the fields and tap **Save count** while online. Sign out before sharing the phone.
+Open **History** under a part to see individual scans by bay. Edit your own scans by entering the number of boxes or singles. The original pack size determines the total pieces. When the visible counted and expected quantities match, use **Lock SKU** to protect that match from AP+ updates. You can unlock your own matches while the list is open. Sign out before sharing the phone.
 
 ## Picker Water (optional)
 

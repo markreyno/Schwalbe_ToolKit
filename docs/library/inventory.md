@@ -65,7 +65,7 @@ If a scan cannot be confirmed, use **Retry scan** to avoid counting the same sub
 
 ### Confirm a matching count
 
-When the full count for a part matches the visible expected quantity, choose **Lock SKU** in its row. Inventory records who confirmed the match and when. Later AP+ updates skip the locked part on that list, even if stock ships out. The lock prevents additional scans, edits and phone submissions for that part. Choose **Unlock SKU** to remove your own lock while the list is open. The original match stays in the audit history. An administrator can unlock another person’s part or request a recount. For blind lists an administrator confirms the match.
+When the full count for a part matches the visible expected quantity, choose **Lock SKU** in its row. Inventory records who confirmed the match and when. Later AP+ updates skip the locked part on that list, even if stock ships out. The lock prevents additional scans and edits on both the phone and browser. Choose **Unlock SKU** to remove your own lock while the list is open. The original match stays in the audit history. An administrator can unlock another person’s part or request a recount. For blind lists an administrator confirms the match.
 
 ## Audit and accounts
 
