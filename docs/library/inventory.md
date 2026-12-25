@@ -55,7 +55,7 @@ Request a recount for the parts that need to be counted again. That clears their
 ## Scan a bay in the browser
 
 1. Sign in as an employee and open **Inventory Management → Count lists**. Select an open list.
-2. Choose **WH1 BS**, **WH1 OS**, **WH2 BS** or **WH2 OS**. Scan the bay number and press Enter if your scanner does not send it automatically. A new bay is registered in the selected area.
+2. Choose **WH1 BS**, **WH1 OS**, **WH2 BS** or **WH2 OS**. Scan the bay number. Keyboard scanners can send Enter or Tab, or send a rapid burst of characters without a suffix. For manual entry or a single character without a suffix, press Enter. A new bay is registered in the selected area.
 3. Check the active bay above the product field. Scan the side barcode for a bundle or an individual tire. A plain part number adds one piece. Each scan is recorded under your employee account on this list. Bulk scans are grouped by bay and part under **Bay scan**.
 4. Wait for confirmation before leaving. Use **Change bay** before scanning a new bay. Changing area or reopening the list also clears the active bay.
 

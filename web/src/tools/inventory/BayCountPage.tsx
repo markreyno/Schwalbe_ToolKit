@@ -41,6 +41,8 @@ export function BayCountPage({ listId, session }: { listId: string; session: Ses
   const [saving, setSaving] = useState(false);
   const queue = useRef<Scan[]>([]);
   const input = useRef<HTMLInputElement>(null);
+  const burst = useRef({ last: 0, length: 0, fast: true, timer: 0 });
+  const waiting = useRef<string[]>([]);
   const [editing, setEditing] = useState('');
   const busy = checking || saving || !!failed || !!editing;
 
@@ -52,7 +54,32 @@ export function BayCountPage({ listId, session }: { listId: string; session: Ses
     if (area && !checking && !failed) input.current?.focus();
   }, [area, bay, checking, failed]);
 
+  function clearBurst() {
+    window.clearTimeout(burst.current.timer);
+    burst.current = { last: 0, length: 0, fast: true, timer: 0 };
+  }
+
+  useEffect(() => clearBurst, []);
+
+  function readInput(field: HTMLInputElement) {
+    const state = burst.current;
+    const time = performance.now();
+    window.clearTimeout(state.timer);
+    if (!field.value) return clearBurst();
+    // Keyboard-mode scanners may send a burst without an Enter suffix.
+    // Slow or corrected manual input waits for explicit submission.
+    if (state.length && (time - state.last > 65 || field.value.length !== state.length + 1)) state.fast = false;
+    state.last = time;
+    state.length = field.value.length;
+    if (state.fast && state.length >= 2) {
+      state.timer = window.setTimeout(() => {
+        if (field === document.activeElement && !field.disabled) field.form?.requestSubmit();
+      }, 200);
+    }
+  }
+
   function resetBay(next: AreaCode) {
+    clearBurst();
     setArea(next);
     setBay('');
     setNotice('');
@@ -88,10 +115,21 @@ export function BayCountPage({ listId, session }: { listId: string; session: Ses
     event.preventDefault();
     const field = input.current;
     const code = field?.value.trim();
-    if (!area || !field || !code || checking || failed || editing) return;
+    clearBurst();
+    if (!area || !field || !code || failed || editing) return;
     field.value = '';
     setNotice('');
+    if (checking) {
+      waiting.current.push(code);
+      return;
+    }
     if (!bay) {
+      const isProduct = list.data?.items?.some(item => item.part_number.toLowerCase() === code.toLowerCase()
+        || item.barcodes?.some(label => label.barcode === code));
+      if (isProduct) {
+        setErrors(previous => [...previous, 'That is a product on this list. Scan the bay first.']);
+        return;
+      }
       setChecking(true);
       try {
         const location = await request<LocationRecord>(session, '/api/locations/scan', {
@@ -99,8 +137,17 @@ export function BayCountPage({ listId, session }: { listId: string; session: Ses
         });
         if (location.area !== area) throw new Error(location.warning || 'This bay belongs to another area.');
         setBay(location.barcode);
+        for (const product of waiting.current.splice(0)) {
+          queue.current.push({ code: product, area, bay: location.barcode, idempotency_key: uuid() });
+        }
+        if (queue.current.length) void drain();
       } catch (error) {
-        setErrors(previous => [...previous, error instanceof Error ? error.message : 'Could not register bay.']);
+        const skipped = waiting.current.splice(0);
+        if (field.value) skipped.push(field.value);
+        field.value = '';
+        clearBurst();
+        const message = error instanceof Error ? error.message : 'Could not register bay.';
+        setErrors(previous => [...previous, message, ...(skipped.length ? ['Rescan after setting a valid bay: ' + skipped.join(', ')] : [])]);
       } finally {
         setChecking(false);
       }
@@ -132,12 +179,21 @@ export function BayCountPage({ listId, session }: { listId: string; session: Ses
         {bay && <div className="inv-session"><strong>{area.replace('_', ' ')} · Bay {bay}</strong>
           <button type="button" className="inv-secondary" disabled={busy} onClick={() => resetBay(area)}>Change bay</button>
         </div>}
-        <form onSubmit={scan}>
-          <label>{bay ? 'Part number or product barcode' : 'Bay number'}
-            <input ref={input} required disabled={checking || !!failed || !!editing} autoComplete="off" maxLength={80}
-              placeholder={bay ? 'Scan a product or enter a part number' : 'Scan or enter a bay number'} />
+        <form onSubmit={scan} autoComplete="off">
+          <label>{bay || checking ? 'Part number or product barcode' : 'Bay number'}
+            <input ref={input} disabled={!!failed || !!editing} autoComplete="off" maxLength={80}
+              onInput={event => { if (!(event.nativeEvent as InputEvent).isComposing) readInput(event.currentTarget); }}
+              onBlur={clearBurst}
+              onKeyDown={event => {
+                if ((event.key === 'Enter' || event.key === 'Tab') && !event.nativeEvent.isComposing) {
+                  if (event.key === 'Tab' && !event.currentTarget.value) return;
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+              placeholder={bay || checking ? 'Scan a product or enter a part number' : 'Scan or enter a bay number'} />
           </label>
-          <button className="inv-primary" disabled={checking || !!failed || !!editing}>{bay ? 'Add scan' : 'Set bay'}</button>
+          <p className="inv-muted">{checking ? 'Checking bay… You can keep scanning products.' : 'Scans submit automatically. For manual entry, press Enter.'}</p>
         </form>
       </>}
       {failed && <div className="inv-banner warn" role="alert">Could not confirm {failed.code}. Scanning paused.{' '}
