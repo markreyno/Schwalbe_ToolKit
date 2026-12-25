@@ -71,7 +71,10 @@ export type CountItem = {
   expected_qty?: number;
   variance?: number | null;
   locked?: boolean;
+  locked_at?: string | null;
+  locked_by_name?: string | null;
   can_lock?: boolean;
+  can_unlock?: boolean;
   locations: CountLocation[];
   teams: string[];
 };

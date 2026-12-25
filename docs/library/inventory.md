@@ -55,13 +55,17 @@ Request a recount for the parts that need to be counted again. That clears their
 ## Scan a bay in the browser
 
 1. Sign in as an employee and open **Inventory Management → Count lists**. Select an open list.
-2. Choose **WH1 BS**, **WH1 OS**, **WH2 BS** or **WH2 OS**. Scan the bay number. Keyboard scanners can send Enter or Tab, or send a rapid burst of characters without a suffix. For manual entry or a single character without a suffix, press Enter. A new bay is registered in the selected area.
+2. Choose **WH1 BS**, **WH1 OS**, **WH2 BS** or **WH2 OS**. Scan the bay number. Keyboard scanners can send Enter or Tab, or send a rapid burst of characters without a suffix. A new numeric bay (1–4 digits) is registered in the selected area if the code does not match a product.
 3. Check the active bay above the product field. Scan the side barcode for a bundle or an individual tire. A plain part number adds one piece. Each scan is recorded under your employee account on this list. Bulk scans are grouped by bay and part under **Bay scan**.
-4. Wait for confirmation before leaving. Use **Change bay** before scanning a new bay. Changing area or reopening the list also clears the active bay.
+4. Wait for confirmation before leaving. Scan another bay number to switch automatically. Scan directly from the list without clicking a field. For a damaged label, click **Bay, part number or barcode**, type the code and press Enter. The same field recognizes both bays and products. Changing area or reopening the list also clears the active bay.
 
 The **Counted** column shows pieces counted against expected pieces, such as **20/100**, or just the counted quantity for blind lists. Each scan appears under its part, newest first. Choose **Edit** on your own scan to change the number of singles or boxes. Enter the total number of packages represented by that one scan. For example, 20 boxes × 10 pieces adds 200 pieces to the count. Other scans stay unchanged. Choose **Save** to apply the correction.
 
 If a scan cannot be confirmed, use **Retry scan** to avoid counting the same submission twice. For mistakes, ask an administrator to review the part and request a recount.
+
+### Confirm a matching count
+
+When the full count for a part matches the visible expected quantity, choose **Lock SKU** in its row. Inventory records who confirmed the match and when. Later AP+ updates skip the locked part on that list, even if stock ships out. The lock prevents additional scans, edits and phone submissions for that part. Choose **Unlock SKU** to remove your own lock while the list is open. The original match stays in the audit history. An administrator can unlock another person’s part or request a recount. For blind lists an administrator confirms the match.
 
 ## Audit and accounts
 

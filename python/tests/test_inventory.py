@@ -206,6 +206,32 @@ class InventoryApiTests(unittest.TestCase):
         self.assertEqual(item["barcodes"][0]["pieces"], 10)
         self.assertNotIn("expected_qty", item)
 
+    def test_automatic_bay_switch(self):
+        self.add_product("A")
+        self.add_product("123")
+        url = "/api/count-lists/" + self.open_list(["A", "123"])["id"]
+        headers = self.auth(self.employee())
+
+        def scan(bay, code, number, mode="auto", area="WH1_BS"):
+            return self.client.post(url + "/scan", headers=headers, json=dict(
+                area=area, bay=bay, code=code, mode=mode, idempotency_key=f"switch-scan-{number}"))
+
+        self.assertEqual(scan("", "A", 0).status_code, 422)
+        self.assertTrue(scan("", "1", 1).json()["switched"])
+        self.assertEqual(scan("1", "A", 2).json()["bay"], "1")
+        self.assertEqual(scan("1", "2", 3).json()["bay"], "2")
+        self.assertTrue(scan("1", "2", 3).json()["replayed"])
+        self.assertEqual(scan("2", "A", 4).json()["bay"], "2")
+        self.assertEqual(scan("2", "123", 5).json()["part_number"], "123")
+        self.assertEqual(scan("2", "99999999", 6).status_code, 422)
+        self.assertEqual(scan("2", "1", 7, area="WH2_OS").status_code, 422)
+        self.assertEqual(scan("2", "1", 8).json()["bay"], "1")
+        self.assertEqual(scan("1", "3", 9, "bay").json()["bay"], "3")
+        self.assertEqual(scan("3", "A", 10, "product").json()["bay"], "3")
+        rows = self.client.get(url, headers=headers).json()["items"]
+        part = next(row for row in rows if row["part_number"] == "A")
+        self.assertEqual([row["bay"] for row in part["scans"]], ["1", "2", "3"])
+
     def test_individual_scan_edits(self):
         label = dict(barcode="PACK10", product_name="Marathon", description="HS498", part_number="A", pieces=10)
         self.client.post("/api/products/labels", headers=self.auth(self.admin), json=label).raise_for_status()
@@ -507,6 +533,12 @@ class InventoryApiTests(unittest.TestCase):
         locked_item = next(item for item in locked.json()["items"] if item["part_number"] == "T-100")
         self.assertTrue(locked_item["locked"])
         self.assertFalse(locked_item["can_lock"])
+        self.assertTrue(locked_item["locked_at"])
+        attempt = self.client.post("/api/count-lists/{}/entries".format(count_list["id"]), headers=self.auth(employee), json={
+            "team_name": "Second", "member_one": "John", "member_two": "Riley", "idempotency_key": "locked-phone-1",
+            "lines": [{"part_number": "T-100", "quantity": 0, "kind": "unfound"}],
+        })
+        self.assertEqual(attempt.status_code, 409, attempt.text)
 
         blocked = self.client.post("/api/count-lists/{}/expected".format(count_list["id"]), headers=self.auth(self.admin), json={"part_number": "T-100", "expected_qty": 7})
         self.assertEqual(blocked.status_code, 400)
@@ -526,7 +558,26 @@ class InventoryApiTests(unittest.TestCase):
         items = {item["part_number"]: item for item in imported.json()["items"]}
         self.assertEqual(items["T-100"]["expected_qty"], 10)
         self.assertTrue(items["T-100"]["locked"])
+        self.assertEqual(items["T-100"]["locked_at"], locked_item["locked_at"])
+        self.assertEqual(items["T-100"]["locked_by_name"], "Sam Lee")
+        self.assertEqual(items["T-100"]["actual_qty"], 10)
         self.assertEqual(items["T-200"]["expected_qty"], 9)
+
+        self.assertTrue(locked_item["can_unlock"])
+        url = "/api/count-lists/" + count_list["id"]
+        part = {"part_number": "T-100"}
+        other = self.auth(self.employee("other.counter"))
+        self.assertEqual(self.client.post(url + "/unlock", headers=other, json=part).status_code, 403)
+        unlocked = self.client.post(url + "/unlock", headers=self.auth(employee), json=part)
+        self.assertEqual(unlocked.status_code, 200, unlocked.text)
+        row = next(item for item in unlocked.json()["items"] if item["part_number"] == "T-100")
+        self.assertFalse(row["locked"])
+        self.assertTrue(row["can_lock"])
+        self.assertEqual(row["actual_qty"], 10)
+        self.client.post(url + "/lock", headers=self.auth(employee), json=part).raise_for_status()
+        self.client.post(url + "/review", headers=self.auth(self.admin)).raise_for_status()
+        self.assertEqual(self.client.post(url + "/unlock", headers=self.auth(employee), json=part).status_code, 403)
+        self.client.post(url + "/unlock", headers=self.auth(self.admin), json=part).raise_for_status()
 
         blind = self.open_list(["T-100"], hide=True, name="Blind lock")
         blind_rack = self.client.post("/api/locations/scan", headers=self.auth(employee), json={"barcode": "BLIND-RACK", "area": "WH1_BS"}).json()

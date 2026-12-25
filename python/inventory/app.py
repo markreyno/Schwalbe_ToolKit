@@ -111,6 +111,7 @@ class BayScanIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     area: str
     bay: str
+    mode: Literal["auto", "product", "bay"] = "product"
     code: str
     idempotency_key: str
 
@@ -475,8 +476,8 @@ def create_app(settings, engine=None, *, standalone=False):
         return service.lock_count_item(db, user, list_id, body.part_number)
 
     @app.post("/api/count-lists/{list_id}/unlock")
-    def unlock_item(list_id: str, body: ListPartIn, admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.unlock_count_item(db, admin, list_id, body.part_number)
+    def unlock_item(list_id: str, body: ListPartIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.unlock_count_item(db, user, list_id, body.part_number)
 
     @app.post("/api/count-lists/{list_id}/expected")
     def set_expected(list_id: str, body: ListExpectedIn, admin: User = Depends(admin_user), db=Depends(get_db)):
@@ -495,7 +496,7 @@ def create_app(settings, engine=None, *, standalone=False):
 
     @app.post("/api/count-lists/{list_id}/scan")
     def bay_scan(list_id: str, body: BayScanIn, user: User = Depends(current_user), db=Depends(get_db)):
-        return service.scan_count_item(db, user, list_id, body.area, body.bay, body.code, body.idempotency_key)
+        return service.scan_count_item(db, user, list_id, body.area, body.bay, body.code, body.idempotency_key, body.mode)
 
     @app.post("/api/count-lists/{list_id}/entries")
     def entries(list_id: str, body: SubmitIn, user: User = Depends(current_user), db=Depends(get_db)):

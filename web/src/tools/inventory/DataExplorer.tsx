@@ -95,7 +95,7 @@ export function DataExplorer<T>({
 
   return (
     <div className="inv-explorer">
-      <div className="inv-explorer__toolbar">
+      {(searchPlaceholder || toolbar) && <div className="inv-explorer__toolbar">
         <label className="inv-explorer__search">
           <Search size={16} aria-hidden />
           <input
@@ -109,7 +109,7 @@ export function DataExplorer<T>({
           />
         </label>
         {toolbar}
-      </div>
+      </div>}
 
       {(filterChips.length > 0 || activeFilters.length > 0 || query) && (
         <div className="inv-explorer__chips">
