@@ -52,6 +52,18 @@ Open the list when the team should start. Send it for review to stop new entries
 
 Request a recount for the parts that need to be counted again. That clears their submitted quantities and reopens the list. The old lines stay in the audit history and in the export's count-line sheet, marked voided.
 
+## Count together across warehouses
+
+Each team signs in with its own employee account in the browser or phone PWA and opens the same list. Split the work by area or bay. WH1 BS bay 1 and WH2 BS bay 1 are distinct locations. Their scans add to the same part total, and each counter edits their own scans. To prevent duplicate counts, only one employee can count a given part in the same area and bay. Confirm all teams have finished that part before locking it. Locking a part stops further scans of that part across all areas on this list.
+
+## Count through a connection loss
+
+Open the list while connected. Keep it open in the same browser or phone PWA. Scan a numeric bay and continue scanning listed parts or bundle labels. You can switch numeric bays and areas while disconnected. The device keeps up to 500 pending scans per employee and list, including bay changes. If storage is full, stop and reconnect. Rescan any entry marked as unsaved.
+
+Open **Review scans** to check the pending locations and quantities. Shared totals and scan history reflect confirmed entries. Sync retries automatically every 10 seconds, or choose **Sync now**. If the page closes, reconnect, sign in as the original employee and reopen that list on the same device and site. Do not clear site data.
+
+Check rejected scans with your team before removing or retrying them. Wait for all devices to sync before editing, locking parts or sending the list for review.
+
 ## Scan a bay in the browser
 
 1. Sign in as an employee and open **Inventory Management → Count lists**. Select an open list.

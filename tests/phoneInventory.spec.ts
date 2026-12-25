@@ -14,7 +14,7 @@ test('phone counts switch bays, retry scans, edit packages and lock matching par
   await page.route('https://hub.test/**', async route => {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
-    const files: Record<string, string> = { '/inventory': 'inventory.html', '/inventory.js': 'inventory.js', '/hub.css': 'hub.css' };
+    const files: Record<string, string> = { '/inventory': 'inventory.html', '/inventory.js': 'inventory.js', '/inventory.queue.js': 'inventory.queue.js', '/hub.css': 'hub.css' };
     if (files[pathname]) return route.fulfill({ path: path.resolve('electron/connectPwa', files[pathname]) });
     if (!pathname.startsWith('/api/phone-inventory/')) return route.abort();
     if (pathname.endsWith('/login')) {
@@ -23,8 +23,8 @@ test('phone counts switch bays, retry scans, edit packages and lock matching par
     }
     if (!signedIn) return route.fulfill({ status: 401, json: { error: 'Sign in' } });
     if (pathname.endsWith('/count-lists')) return route.fulfill({ json: [{ id, name: 'Weekly', counted_count: 0, part_count: 2 }] });
-    if (pathname.endsWith(id)) return route.fulfill({ json: { show_expected: true, items: [
-      { part_number: '11159055.01', product_name: 'Marathon E-Plus', description: 'HS498', scans,
+    if (pathname.endsWith(id)) return route.fulfill({ json: { counter_id: 'employee-id', show_expected: true, items: [
+      { part_number: '11159055.01', product_name: 'Marathon E-Plus', description: 'HS498', barcodes: [{ barcode: 'BOX', pieces: 10 }], scans,
         actual_qty: total(), expected_qty: 201, can_lock: total() === 201, locked, can_unlock: locked },
       { part_number: '0002', description: 'Other counter', locked: true, can_unlock: false, expected_qty: 4, actual_qty: 4 }
     ] } });
@@ -59,9 +59,9 @@ test('phone counts switch bays, retry scans, edit packages and lock matching par
   await expect(page.locator('#code')).toBeHidden();
   await page.getByRole('button', { name: /WH1 BS/ }).click();
   await page.keyboard.type('1');
-  await page.getByRole('button', { name: 'Retry scan' }).click();
+  await expect(page.locator('#pending')).toContainText('Retrying automatically');
   await expect(page.locator('#activeBay')).toContainText('Bay 1');
-  expect(submissions[1]).toEqual(submissions[0]);
+
   await page.getByText('Reference photo', { exact: true }).click();
   await page.locator('#photo').setInputFiles('electron/connectPwa/icon-192.png');
   await expect(page.locator('#preview')).toBeVisible();
@@ -73,10 +73,14 @@ test('phone counts switch bays, retry scans, edit packages and lock matching par
   await field.click();
   await field.fill('11159055.01');
   await field.press('Enter');
-  await expect(page.getByText('11/201')).toBeVisible();
+  await expect(page.locator('#pending')).toContainText('4 pending');
   await expect(page.locator('#preview')).toBeHidden();
+  await page.reload();
+  await page.getByText(/Weekly/).click();
+  await expect(page.getByText('11/201')).toBeVisible();
+  expect(submissions[1]).toEqual(submissions[0]);
   expect(scans.map(scan => scan.bay)).toEqual(['1', '2']);
-  expect(submissions[2]).toEqual({ mode: 'auto', area: 'WH1_BS', code: 'BOX', bay: '1', idempotency_key: expect.any(String) });
+  expect(submissions[2]).toEqual({ counter_id: 'employee-id', part_number: '11159055.01', pieces: 10, mode: 'product', area: 'WH1_BS', code: 'BOX', bay: '1', idempotency_key: expect.any(String) });
   await expect(page.getByRole('button', { name: 'Lock SKU', exact: true })).toHaveCount(0);
   await page.getByText('2 scans · History').click();
   await page.getByRole('button', { name: 'Edit scan' }).last().click();

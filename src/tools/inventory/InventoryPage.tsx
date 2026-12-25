@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { ArrowLeft, Package } from 'lucide-react';
+import { inventoryBrowserUrl } from '../../../shared/inventoryUrl';
+import { ArrowLeft, ExternalLink, Package } from 'lucide-react';
 
 import { OfficePanel } from './OfficePanel';
 import type { Session } from './types';
+
+const browserUrl = inventoryBrowserUrl(import.meta.env.DEV);
 
 type OfficeTab = 'products' | 'lists' | 'review' | 'audit';
 
@@ -54,6 +57,13 @@ export function InventoryPage() {
       <p className="subtitle">
         Import AP+ stock, manage products and count lists, and review inventory.
       </p>
+      <div className="inv-session">
+        {session && <span>{session.user.display_name}</span>}
+        <a className="inv-browser-link" href={browserUrl} target="_blank" rel="noopener noreferrer">
+          <ExternalLink size={16} aria-hidden /> Open in browser
+          <span className="inv-muted">{browserUrl}</span>
+        </a>
+      </div>
       {opening && <p role="status">Opening inventory…</p>}
       {!opening && !session && (
         <section className="inv-panel inv-connect">
@@ -64,10 +74,6 @@ export function InventoryPage() {
       )}
       {!opening && session && (
         <>
-          <div className="inv-session">
-            <span>{session.user.display_name}</span>
-            <span className="inv-muted">{session.apiBase}</span>
-          </div>
           <div className="inv-tabs" role="tablist" aria-label="Inventory sections">
             {OFFICE_TABS.map(([id, label]) => (
               <button

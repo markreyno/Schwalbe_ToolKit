@@ -463,8 +463,18 @@ def import_products(db, actor, content):
     return summary
 
 
-def find_location(db, barcode):
-    return db.scalar(select(Location).where(func.lower(Location.barcode) == barcode.casefold()))
+def numeric_bay(code):
+    return code.isascii() and code.isdigit() and len(code) <= 4
+
+
+def find_location(db, barcode, area=None):
+    query = select(Location).where(func.lower(Location.barcode) == barcode.casefold())
+    if area and numeric_bay(barcode):
+        query = query.where(Location.area == area)
+    matches = db.scalars(query.limit(2)).all()
+    if len(matches) > 1:
+        raise ApiError(422, "This bay number exists in multiple areas. Select the warehouse area first.")
+    return matches[0] if matches else None
 
 
 def _product_map(db, part_numbers):
@@ -510,7 +520,7 @@ def location_payload(db, location, created=False, warning=None):
 def scan_location(db, actor, barcode, area):
     barcode = clean_barcode(barcode)
     area = clean_area(area, required=False)
-    location = find_location(db, barcode)
+    location = find_location(db, barcode, area)
     if location:
         warning = None
         if area and area != location.area:
@@ -520,14 +530,14 @@ def scan_location(db, actor, barcode, area):
         raise ApiError(422, "This barcode is not registered. Choose the warehouse area and scan it again to register the location.")
     spec = AREAS[area]
     location = Location(id=str(uuid4()), barcode=barcode, area=area, kind=spec["kind"], created_by=actor.id, created_at=now())
-    db.add(location)
     try:
-        db.flush()
+        with db.begin_nested():
+            db.add(location)
+            db.flush()
     except IntegrityError as exc:
-        db.rollback()
         if integrity_kind(exc) != "barcode":
             raise ApiError(409, "Could not register that barcode. Scan it again.")
-        location = find_location(db, barcode)
+        location = find_location(db, barcode, area)
         if location is None:
             raise ApiError(409, "Could not register that barcode. Scan it again.")
         return location_payload(db, location, created=False)
@@ -787,6 +797,7 @@ def get_count_list(db, actor, list_id):
     count_list = _require_list(db, list_id)
     _employee_can_read(actor, count_list)
     result = progress_payload(db, actor, count_list)
+    result["counter_id"] = actor.id
     parts = [item["part_number"] for item in result["items"]]
     products = db.scalars(select(Product).options(selectinload(Product.barcodes)).where(Product.part_number.in_(parts)))
     catalog = {p.part_number: p for p in products}
@@ -1187,12 +1198,14 @@ def edit_scan(db, actor, list_id, scan_id, packages, version):
     return result
 
 
-def scan_count_item(db, actor, list_id, area, bay, code, key, mode="product"):
+def scan_count_item(db, actor, list_id, area, bay, code, key, mode="product", expected_part=None, expected_pieces=None):
     area = clean_area(area, required=True)
     code = clean_barcode(code)
     bay = clean_barcode(bay) if bay else ""
     key = clean_idempotency_key(key)
     fields = {"area": area, "bay": bay, "code": code}
+    if expected_part is not None or expected_pieces is not None:
+        fields.update(part_number=expected_part, pieces=expected_pieces)
     if mode != "product":
         fields["mode"] = mode
     digest = body_hash(fields)
@@ -1208,14 +1221,14 @@ def scan_count_item(db, actor, list_id, area, bay, code, key, mode="product"):
     if not label and PART_RE.fullmatch(code):
         product = find_product(db, code)
     if mode != "product":
-        known = find_location(db, code)
+        known = find_location(db, code, area)
         if product and (known or mode == "bay"):
             raise ApiError(422, "This code matches a product. Check the bay number or enter the product manually.")
-        new_bay = not product and code.isascii() and code.isdigit() and len(code) <= 4
+        new_bay = not product and numeric_bay(code)
         if known or mode == "bay" or new_bay:
             if known is None:
                 scan_location(db, actor, code, area)
-                known = find_location(db, code)
+                known = find_location(db, code, area)
             if not known or known.area != area:
                 raise ApiError(422, "That bay belongs to a different warehouse area. Select its area first.")
             result = {"switched": True, "bay": known.barcode, "area": known.area}
@@ -1223,7 +1236,7 @@ def scan_count_item(db, actor, list_id, area, bay, code, key, mode="product"):
                                      body_hash=digest, response_json=dump_json(result), created_at=now()))
             db.flush()
             return result
-    location = find_location(db, bay) if bay else None
+    location = find_location(db, bay, area) if bay else None
     if not location or location.area != area:
         raise ApiError(422, "Scan a bay registered in the selected area.")
     item = None if not product else db.scalar(select(CountListItem).where(
@@ -1233,6 +1246,9 @@ def scan_count_item(db, actor, list_id, area, bay, code, key, mode="product"):
     if item.locked:
         raise ApiError(409, "This part is locked. The original counter or an administrator can unlock it.")
     part, pieces = product.part_number, label.pieces if label else 1
+    if ((expected_part is not None and expected_part != part) or
+            (expected_pieces is not None and expected_pieces != pieces)):
+        raise ApiError(409, "The product or pack size changed. Verify the label before counting again.")
     kind = AREAS[area]["storage"]
     pallet = "Bay scan" if kind == "pallet" else ""
     marker = dedupe_key(list_id, location.id, part, kind, pallet)

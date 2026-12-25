@@ -179,3 +179,15 @@ textarea{font:inherit}textarea:focus-visible{outline:3px solid #39738f;outline-o
 .chatbot-send{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--brand-ink);color:#fff;border-radius:10px;padding:0 16px;font-size:13px;font-weight:650;min-height:52px}
 .chatbot-send:hover{background:var(--brand-ink-hover)}.chatbot-send:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:700px){.chat-dock{right:12px;bottom:12px}.chat-dock-panel{height:min(520px,calc(100vh - 96px))}.chatbot-composer{grid-template-columns:1fr}.chatbot-send{width:100%}}
+
+.inv-browser-link {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--brand-ink);
+  font-weight: 650;
+}
+.inv-browser-link .inv-muted { font-weight: 400; text-decoration: underline; overflow-wrap: anywhere; }
+.inv-browser-link:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }

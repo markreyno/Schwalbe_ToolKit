@@ -180,4 +180,10 @@ class AuditEvent(Base):
     after_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
-Index("uq_locations_barcode_ci", func.lower(Location.barcode), unique=True)
+# Short numeric bays repeat in each warehouse area. Other labels remain globally unique.
+area_bay_index = Index("uq_locations_area_barcode_ci", Location.area, func.lower(Location.barcode), unique=True)
+global_label_index = Index(
+    "uq_locations_barcode_label_ci", func.lower(Location.barcode), unique=True,
+    postgresql_where=text("barcode !~ '^[0-9]{1,4}$'"),
+    sqlite_where=text("length(barcode) > 4 OR barcode GLOB '*[^0-9]*'"),
+)

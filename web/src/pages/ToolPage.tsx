@@ -15,7 +15,8 @@ export function ToolPage() {
   const tool = tools.data?.find(item => item.id === id);
 
   if (tools.isPending) return <p className="status-line" role="status">Loading tool…</p>;
-  if (tools.isError) {
+  // A background refresh can fail while the open count list is buffering scans.
+  if (tools.isError && tool?.id !== 'inventory') {
     return (
       <div className="error-panel" role="alert">
         <div>

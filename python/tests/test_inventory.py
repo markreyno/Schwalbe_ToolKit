@@ -224,13 +224,80 @@ class InventoryApiTests(unittest.TestCase):
         self.assertEqual(scan("2", "A", 4).json()["bay"], "2")
         self.assertEqual(scan("2", "123", 5).json()["part_number"], "123")
         self.assertEqual(scan("2", "99999999", 6).status_code, 422)
-        self.assertEqual(scan("2", "1", 7, area="WH2_OS").status_code, 422)
+        self.assertEqual(scan("2", "1", 7, area="WH2_OS").json()["area"], "WH2_OS")
         self.assertEqual(scan("2", "1", 8).json()["bay"], "1")
         self.assertEqual(scan("1", "3", 9, "bay").json()["bay"], "3")
         self.assertEqual(scan("3", "A", 10, "product").json()["bay"], "3")
         rows = self.client.get(url, headers=headers).json()["items"]
         part = next(row for row in rows if row["part_number"] == "A")
         self.assertEqual([row["bay"] for row in part["scans"]], ["1", "2", "3"])
+
+    def test_upgrade_keeps_existing_bay_ids(self):
+        def scan(area):
+            response = self.client.post("/api/locations/scan", headers=self.auth(self.admin),
+                                        json={"barcode": "1", "area": area})
+            response.raise_for_status()
+            return response.json()["id"]
+
+        original = scan("WH1_BS")
+        with self.engine.begin() as conn:
+            conn.exec_driver_sql("CREATE UNIQUE INDEX uq_locations_barcode_ci ON locations (lower(barcode))")
+            conn.exec_driver_sql("DROP INDEX uq_locations_area_barcode_ci")
+            conn.exec_driver_sql("DROP INDEX uq_locations_barcode_label_ci")
+        create_app(self.app.state.settings, self.engine, standalone=True)
+        self.assertEqual(scan("WH1_BS"), original)
+        self.assertNotEqual(scan("WH2_BS"), original)
+
+    def test_offline_replay_checks_counter_and_pack(self):
+        self.add_product("T-100", qty=2)
+        url = "/api/count-lists/" + self.open_list(["T-100"], hide=False)["id"]
+        headers = self.auth(self.employee("original"))
+        counter = self.client.get(url, headers=headers).json()["counter_id"]
+        bay = dict(counter_id=counter, area="WH2_BS", bay="", code="1", mode="bay", idempotency_key="offline-bay-1")
+        self.client.post(url + "/scan", headers=headers, json=bay).raise_for_status()
+        scan = dict(bay, mode="product", code="T-100", bay="1", idempotency_key="offline-product-1",
+                    part_number="T-100", pieces=1)
+        other = self.auth(self.employee("different"))
+        self.assertEqual(self.client.post(url + "/scan", headers=other, json=scan).status_code, 403)
+        for changed in [dict(scan, pieces=10), dict(scan, part_number="other")]:
+            self.assertEqual(self.client.post(url + "/scan", headers=headers, json=changed).status_code, 409)
+        for _ in range(2):
+            self.client.post(url + "/scan", headers=headers, json=scan).raise_for_status()
+        self.assertEqual(self.client.get(url, headers=headers).json()["items"][0]["actual_qty"], 1)
+
+    def test_two_teams_count_same_part_and_bay_number_in_different_areas(self):
+        self.add_product("T-100", qty=2)
+        url = "/api/count-lists/" + self.open_list(["T-100"], hide=False)["id"]
+        first, second = self.auth(self.employee("west")), self.auth(self.employee("east"))
+
+        def count(job):
+            headers, area = job
+            with TestClient(self.app) as client:
+                for bay, code in [("", "1"), ("1", "T-100")]:
+                    result = client.post(url + "/scan", headers=headers, json={
+                        "area": area, "bay": bay, "code": code, "mode": "auto",
+                        "idempotency_key": f"parallel-{area}-{code}",
+                    })
+                    self.assertEqual(result.status_code, 200, result.text)
+                return result.json()["quantity"]
+
+        jobs = [(first, "WH1_BS"), (second, "WH2_BS")]
+        if self.mode == "postgres":
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertEqual(list(pool.map(count, jobs)), [1, 1])
+        else:
+            self.assertEqual(list(map(count, jobs)), [1, 1])
+        for headers, own_area in jobs:
+            row = self.client.get(url, headers=headers).json()["items"][0]
+            self.assertEqual(row["actual_qty"], 2)
+            self.assertTrue(row["can_lock"])
+            self.assertEqual({log["area"] for log in row["scans"]}, {"WH1 BS", "WH2 BS"})
+            self.assertEqual([log["area"] for log in row["scans"] if log["editable"]], [own_area.replace("_", " ")])
+        ambiguous = self.client.post("/api/locations/scan", headers=first, json={"barcode": "1"})
+        self.assertEqual(ambiguous.status_code, 422)
+        duplicate = self.client.post(url + "/scan", headers=second, json={
+            "area": "WH1_BS", "bay": "1", "code": "T-100", "mode": "auto", "idempotency_key": "duplicate-worker"})
+        self.assertEqual(duplicate.status_code, 409)
 
     def test_individual_scan_edits(self):
         label = dict(barcode="PACK10", product_name="Marathon", description="HS498", part_number="A", pieces=10)

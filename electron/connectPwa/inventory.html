@@ -7,7 +7,7 @@
 <title>Inventory Management · Schwalbe ToolKit</title>
 <link rel="stylesheet" href="/hub.css?counts=2">
 <link rel="manifest" href="/manifest.webmanifest">
-<script defer src="/inventory.js?counts=2"></script>
+<script type="module" src="/inventory.js?counts=3"></script>
 </head>
 <body>
 <main class="shell phone-inventory">
@@ -46,7 +46,8 @@
         <small>Scan a bay first, then products. Scan another bay to switch.</small>
       </form>
       <div id="feedback"></div>
-      <button id="retry" hidden>Retry scan</button>
+      <div id="pending" role="status"></div>
+      <button id="retry" hidden>Sync now</button>
       <details>
         <summary>Reference photo</summary>
         <label class="photo-button" for="photo">Take a reference photo</label>

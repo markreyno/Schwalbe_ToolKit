@@ -34,8 +34,9 @@ export function InventoryPage() {
   const session = useMemo<Session | null>(() => data
     ? { apiBase: '/api/inventory', token: '', user: data }
     : null, [data]);
-  if (!error && session?.user.role === 'employee' && listId) {
-    return <BayCountPage key={listId} listId={listId} session={session} />;
+  const denied = error && 'status' in error && [401, 403].includes(Number(error.status));
+  if (!denied && session?.user.role === 'employee' && listId) {
+    return <BayCountPage key={session.user.id + ':' + listId} listId={listId} session={session} />;
   }
   return (
     <>

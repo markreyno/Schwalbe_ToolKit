@@ -16,9 +16,11 @@ from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
 
+from sqlalchemy.schema import CreateIndex
+
 from inventory import service
 from inventory.errors import ApiError
-from inventory.models import Base, User
+from inventory.models import Base, User, area_bay_index, global_label_index
 from inventory.security import make_token, read_user_id
 from inventory.settings import Settings
 
@@ -108,6 +110,9 @@ class ScanEditIn(BaseModel):
 
 
 class BayScanIn(BaseModel):
+    counter_id: Optional[str] = None
+    part_number: Optional[str] = None
+    pieces: Optional[int] = None
     model_config = ConfigDict(extra="forbid")
     area: str
     bay: str
@@ -192,6 +197,12 @@ def create_app(settings, engine=None, *, standalone=False):
         engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
     _enable_sqlite_fk(engine)
     Base.metadata.create_all(engine)
+    # create_all skips indexes on existing tables. Install both narrower constraints
+    # before retiring the old global index, keeping existing location IDs intact.
+    with engine.begin() as conn:
+        conn.execute(CreateIndex(area_bay_index, if_not_exists=True))
+        conn.execute(CreateIndex(global_label_index, if_not_exists=True))
+        conn.execute(text("DROP INDEX IF EXISTS uq_locations_barcode_ci"))
     if "product_name" not in {col["name"] for col in inspect(engine).get_columns("products")}:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE products ADD COLUMN product_name VARCHAR(160) NOT NULL DEFAULT ''"))
@@ -496,7 +507,10 @@ def create_app(settings, engine=None, *, standalone=False):
 
     @app.post("/api/count-lists/{list_id}/scan")
     def bay_scan(list_id: str, body: BayScanIn, user: User = Depends(current_user), db=Depends(get_db)):
-        return service.scan_count_item(db, user, list_id, body.area, body.bay, body.code, body.idempotency_key, body.mode)
+        if body.counter_id is not None and body.counter_id != user.id:
+            raise ApiError(403, "Sign in as the original counter to sync these scans.")
+        return service.scan_count_item(db, user, list_id, body.area, body.bay, body.code,
+                                       body.idempotency_key, body.mode, body.part_number, body.pieces)
 
     @app.post("/api/count-lists/{list_id}/entries")
     def entries(list_id: str, body: SubmitIn, user: User = Depends(current_user), db=Depends(get_db)):

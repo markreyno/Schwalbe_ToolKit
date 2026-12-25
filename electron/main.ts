@@ -1,3 +1,4 @@
+import { inventoryBrowserUrl } from '../shared/inventoryUrl';
 import { registerOverview } from './overview';
 import { requestMailto } from '../shared/toolRequest';
 import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
@@ -31,7 +32,12 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   Menu.setApplicationMenu(null);
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === inventoryBrowserUrl(Boolean(developmentURL))) {
+      void shell.openExternal(url).catch(() => console.warn('Could not open inventory in the browser.'));
+    }
+    return { action: 'deny' };
+  });
   mainWindow.webContents.on('will-navigate', event => event.preventDefault());
   mainWindow.webContents.on('render-process-gone', () => bridge.stop());
   mainWindow.webContents.on('did-start-loading', () => bridge.stop());

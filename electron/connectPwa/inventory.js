@@ -1,11 +1,15 @@
+import { describe, openQueue, prepareScan } from './inventory.queue.js';
+
 const el = id => document.getElementById(id);
 const value = id => el(id).value.trim();
 let selected;
 let area = '';
 let bay = '';
 let editing;
-let draining = false;
-const queue = [];
+let outbox;
+let pending = { rows: [] };
+let items = [];
+let lastSwitch;
 let generation = 0;
 let timer;
 let manual = false;
@@ -33,7 +37,11 @@ function show(id) {
     resetPhoto();
     el('editor').close();
     selected = editing = null;
-    queue.length = 0;
+    outbox?.stop();
+    outbox = null;
+    pending = { rows: [] };
+    items = [];
+    el('pending').replaceChildren();
     el('retry').hidden = true;
     setArea('');
     el('parts').replaceChildren();
@@ -44,7 +52,7 @@ function show(id) {
 
 async function request(path, body, method = 'POST') {
   const response = await fetch('/api/phone-inventory/' + path, {
-    cache: 'no-store',
+    cache: 'no-store', signal: AbortSignal.timeout(12000),
     ...(body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
   });
   const data = await response.json();
@@ -54,14 +62,16 @@ async function request(path, body, method = 'POST') {
 }
 
 function controls() {
-  const blocked = busy || queue.length > 0;
+  const blocked = busy || pending.rows.length > 0 || !!pending.fault;
   document.querySelectorAll('button, input:not(#code)').forEach(field => { field.disabled = blocked; });
-  el('retry').disabled = draining;
-  el('code').disabled = busy || !el('retry').hidden || !area;
+  for (const option of el('areas').children) option.disabled = busy;
+  for (const option of el('pending').querySelectorAll('button')) option.disabled = pending.running;
+  el('retry').disabled = pending.running;
+  el('code').disabled = busy || !!pending.fault || !area;
 }
 
 async function run(action) {
-  if (busy || queue.length) return;
+  if (busy || pending.rows.length) return;
   busy = true;
   generation++;
   controls();
@@ -86,10 +96,15 @@ async function listCounts() {
     button.textContent = list.name + ' · ' + list.counted_count + ' of ' + list.part_count + ' SKUs counted';
     button.onclick = () => run(async () => {
       const detail = await request('count-lists/' + list.id);
+      if (!detail.counter_id) throw new Error('Update the inventory service before opening this list.');
       selected = list.id;
       el('title').textContent = list.name;
       show('count');
+      items = detail.items;
       render(detail);
+      outbox = openQueue(detail.counter_id, list.id,
+        scan => request('count-lists/' + list.id + '/scan', scan), displayPending, saved,
+        () => refresh().catch(error => notice(error.message, true)));
       window.scrollTo(0, 0);
     });
     el('choices').append(button);
@@ -182,7 +197,10 @@ function render(detail) {
 async function refresh() {
   const version = ++generation;
   const detail = await request('count-lists/' + selected);
-  if (version === generation && !el('editor').open) render(detail);
+  if (version === generation && !el('editor').open) {
+    items = detail.items;
+    render(detail);
+  }
 }
 
 function edit(item, log) {
@@ -214,6 +232,7 @@ el('editForm').onsubmit = event => {
 el('reload').onclick = () => run(refresh);
 
 function setArea(next) {
+  lastSwitch = null;
   area = next;
   bay = '';
   clearTimeout(timer);
@@ -230,47 +249,40 @@ for (const option of el('areas').children) option.onclick = () => {
   }
 };
 
-async function drain() {
-  if (draining) return;
-  draining = true;
-  generation++;
-  el('retry').hidden = true;
-  controls();
-  while (queue.length) {
-    const scan = queue[0];
-    try {
-      const result = await request('count-lists/' + selected + '/scan', { ...scan, bay });
-      if (result.switched) {
-        bay = result.bay;
-        el('activeBay').textContent = area.replace('_', ' ') + ' · Bay ' + bay;
-        notice('Bay ' + bay + ' is active.');
-      } else {
-        notice('Added ' + result.pieces + ' × ' + result.part_number + ' · Bay ' + bay + ' · ' + result.quantity + ' pcs here');
-        resetPhoto();
-      }
-      queue.shift();
-    } catch (error) {
-      if (!selected) {
-        notice(error.message, true);
-      } else if (!error.status || error.status >= 500) {
-        el('retry').hidden = false;
-        notice('Cannot confirm ' + scan.code + '. Retry before scanning more.', true);
-      } else {
-        const skipped = queue.splice(1);
-        queue.length = 0;
-        setArea(area);
-        notice(error.message + (skipped.length ? ' Rescan: ' + skipped.map(s => s.code).join(', ') : ''), true);
-      }
-      break;
+function displayPending(state) {
+  pending = state;
+  const box = el('pending');
+  const expanded = box.querySelector('details')?.open;
+  box.replaceChildren();
+  if (state.fault) box.append(node('p', state.fault));
+  if (state.rows.length) {
+    box.append(node('strong', state.rows.length + ' pending on this device. ' + state.waiting),
+      node('p', 'Totals show confirmed counts. Keep this list open until all scans sync.'));
+    const details = node('details', '');
+    details.open = !!expanded;
+    details.append(node('summary', 'Review scans (' + state.rows.filter(row => row.error).length + ' rejected)'));
+    for (const row of state.rows) {
+      const line = node('p', describe(row.scan));
+      if (row.error) line.append(' · ' + row.error, button('Remove rejected scan', () => outbox.dismiss(row)));
+      details.append(line);
     }
+    box.append(details);
   }
-  draining = false;
+  el('retry').hidden = !state.rows.length;
   controls();
-  if (selected && !queue.length) {
-    try { await refresh(); } catch (error) { notice('Refresh the list. ' + error.message, true); }
+}
+
+function saved(result, scan) {
+  if (result.switched) {
+    if (lastSwitch === scan.idempotency_key) {
+      bay = result.bay;
+      el('activeBay').textContent = area.replace('_', ' ') + ' · Bay ' + bay;
+    }
+  } else {
+    notice('Saved ' + result.pieces + ' × ' + result.part_number + ' · Bay ' + result.bay + ' · ' + result.quantity + ' pcs here');
   }
 }
-el('retry').onclick = drain;
+el('retry').onclick = () => outbox.retry();
 
 const field = el('code');
 function autoSubmit() {
@@ -305,14 +317,27 @@ el('scanForm').onsubmit = event => {
   if (!area || !code || field.disabled) return;
   field.value = '';
   field.blur();
-  queue.push({ code, area, mode: 'auto', idempotency_key: crypto.randomUUID() });
-  void drain();
+  try {
+    const scan = prepareScan(items, area, bay, code, crypto.randomUUID());
+    outbox.add(scan);
+    if (scan.mode !== 'product') {
+      lastSwitch = scan.idempotency_key;
+      bay = scan.mode === 'bay' ? code : '';
+      el('activeBay').textContent = bay ? area.replace('_', ' ') + ' · Bay ' + bay : 'Waiting for bay verification.';
+    } else {
+      resetPhoto();
+    }
+    notice('');
+  } catch (error) {
+    setArea(area);
+    notice(code + ' · ' + error.message, true);
+  }
 };
 
 setInterval(() => {
-  if (selected && !busy && !queue.length && !document.hidden && !el('editor').open) {
+  if (selected && !busy && !pending.rows.length && !document.hidden && !el('editor').open) {
     refresh().catch(error => notice(error.message, true));
   }
 }, 15000);
-window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+window.addEventListener('pageshow', event => { if (event.persisted && !pending.rows.length && navigator.onLine) location.reload(); });
 run(listCounts);

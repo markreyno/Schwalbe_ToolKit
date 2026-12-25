@@ -55,7 +55,7 @@ export async function phoneInventory(req: IncomingMessage, res: ServerResponse, 
         locked: item.locked, locked_at: item.locked_at, can_unlock: item.can_unlock,
         ...(data.show_expected ? { expected_qty: item.expected_qty, can_lock: item.can_lock } : {})
       }));
-      return reply(200, { items, show_expected: data.show_expected });
+      return reply(200, { counter_id: data.counter_id, items, show_expected: data.show_expected });
     }
     return reply(200, data);
   } catch {

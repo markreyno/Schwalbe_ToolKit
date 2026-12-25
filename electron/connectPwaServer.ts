@@ -379,6 +379,7 @@ export class ConnectPwaServer {
     const staticMap: Record<string, string> = {
       '/': 'connectPwaMobile.html',
       '/inventory': 'inventory.html',
+      '/inventory.queue.js': 'inventory.queue.js',
       '/inventory.js': 'inventory.js',
       '/install': 'install.html',
       '/hub.css': 'hub.css',
