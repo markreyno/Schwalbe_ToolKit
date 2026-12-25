@@ -90,6 +90,12 @@ function EmployeeLists({ employeeId, open }: { employeeId: string; open: (id: st
     retry: false,
     gcTime: 0,
   });
+  const groups = new Map<string, CountList[]>();
+  for (const list of lists.data || []) {
+    const folder = list.folder_name || 'Unfiled';
+    if (!groups.has(folder)) groups.set(folder, []);
+    groups.get(folder)!.push(list);
+  }
   return (
     <section className="inv-panel">
       <div className="inv-panel__head">
@@ -101,8 +107,10 @@ function EmployeeLists({ employeeId, open }: { employeeId: string; open: (id: st
         : !lists.data ? <p>Loading count lists…</p>
         : !lists.data.length ? <p className="inv-muted">No lists are open for counting. Ask an administrator to select “Open for counting” in Inventory Management → Lists.</p>
         : (
+          Array.from(groups, ([folder, rows]) => <section key={folder}>
+          <h3>{folder}</h3>
           <div className="inv-cards">
-            {lists.data.map(list => (
+            {rows.map(list => (
               <button key={list.id} type="button"
                 onClick={() => open(list.id)}>
                 {list.name}
@@ -110,6 +118,7 @@ function EmployeeLists({ employeeId, open }: { employeeId: string; open: (id: st
               </button>
             ))}
           </div>
+          </section>)
         )}
     </section>
   );

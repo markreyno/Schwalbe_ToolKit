@@ -18,7 +18,7 @@ from sqlalchemy.orm import selectinload
 
 from inventory.errors import ApiError
 from inventory.models import (
-    AuditEvent, BayScan, CountEntry, CountList, CountListItem, CountSession, Location, LooseStock,
+    AuditEvent, BayScan, CountEntry, CountFolder, CountList, CountListItem, CountSession, Location, LooseStock,
     Pallet, Product, ProductBarcode, RecountRequest, SubmissionReceipt, User,
 )
 from inventory.security import hash_password, verify_password
@@ -732,6 +732,7 @@ def progress_payload(db, actor, count_list):
         "id": count_list.id,
         "name": count_list.name,
         "status": count_list.status,
+        "folder_id": count_list.folder_id,
         "hide_expected": count_list.hide_expected,
         "show_expected": show_expected,
         "created_at": iso(count_list.created_at),
@@ -780,6 +781,74 @@ def _employee_can_read(actor, count_list):
         raise ApiError(403, "This count list is not open for counting.")
 
 
+def count_folders(db):
+    return [{"id": folder.id, "name": folder.name}
+            for folder in db.scalars(select(CountFolder).order_by(CountFolder.name_key))]
+
+
+def create_folder(db, actor, name):
+    name = clean_text(name, "folder name", 80, required=True)
+    if name.casefold() in {"all folders", "unfiled"}:
+        raise ApiError(422, "Choose a different folder name.")
+    folder = CountFolder(id=str(uuid4()), name=name, name_key=name.casefold())
+    try:
+        with db.begin_nested():
+            db.add(folder)
+            db.flush()
+    except IntegrityError as exc:
+        raise ApiError(409, "A folder with this name already exists.") from exc
+    record_audit(db, actor, "folder.create", "count_folder", folder.id, f"Created folder {name}.")
+    return {"id": folder.id, "name": name}
+
+
+def _check_folder(db, folder_id):
+    if folder_id is not None and not db.get(CountFolder, folder_id):
+        raise ApiError(404, "Count folder not found.")
+    return folder_id
+
+
+def move_list(db, actor, list_id, folder_id):
+    count_list = _lock_list(db, list_id)
+    previous = count_list.folder_id
+    count_list.folder_id = _check_folder(db, folder_id)
+    record_audit(db, actor, "count_list.move", "count_list", list_id, f"Moved {count_list.name}.",
+                 before={"folder_id": previous}, after={"folder_id": folder_id})
+    db.flush()
+    return {"folder_id": folder_id}
+
+
+def master_count(db, folder):
+    # Aggregate bays before joining to list items so each expected quantity occurs once.
+    totals = (select(CountEntry.count_list_id, CountEntry.part_number,
+                     func.sum(CountEntry.quantity).label("actual"))
+              .where(CountEntry.status == "submitted")
+              .group_by(CountEntry.count_list_id, CountEntry.part_number).subquery())
+    query = (select(CountListItem, CountList, Product.product_name, CountFolder.name, totals.c.actual)
+             .select_from(CountListItem)
+             .join(CountList, CountList.id == CountListItem.count_list_id)
+             .outerjoin(CountFolder, CountFolder.id == CountList.folder_id)
+             .outerjoin(Product, Product.part_number == CountListItem.part_number)
+             .outerjoin(totals, (totals.c.count_list_id == CountList.id) &
+                        (totals.c.part_number == CountListItem.part_number))
+             .order_by(CountListItem.part_number, CountList.created_at.desc()))
+    if folder != "all":
+        folder_id = None if folder == "unfiled" else _check_folder(db, folder)
+        query = query.where(CountList.folder_id == folder_id)
+    parts = {}
+    for item, count_list, product, folder_name, actual in db.execute(query):
+        row = parts.setdefault(item.part_number, {
+            "part_number": item.part_number, "product_name": product or "", "description": item.description,
+            "expected_qty": 0, "actual_qty": 0, "counted": 0, "sources": [],
+        })
+        row["expected_qty"] += item.expected_qty
+        row["actual_qty"] += actual or 0
+        row["counted"] += int(actual is not None)
+        row["sources"].append({"id": count_list.id, "name": count_list.name, "status": count_list.status,
+                               "folder": folder_name or "Unfiled", "expected_qty": item.expected_qty,
+                               "actual_qty": actual})
+    return list(parts.values())
+
+
 def list_count_lists(db, actor, scope):
     stmt = select(CountList).order_by(CountList.created_at.desc())
     if actor.role != "admin" or scope == "available":
@@ -791,6 +860,8 @@ def list_count_lists(db, actor, scope):
     lists = db.scalars(stmt).all()
     if not lists:
         return []
+    folders = {folder.id: folder.name for folder in db.scalars(
+        select(CountFolder).where(CountFolder.id.in_({row.folder_id for row in lists if row.folder_id})))}
     ids = [count_list.id for count_list in lists]
     item_rows = db.execute(select(CountListItem.count_list_id, func.count()).where(CountListItem.count_list_id.in_(ids)).group_by(CountListItem.count_list_id)).all()
     counted_rows = db.execute(
@@ -806,6 +877,8 @@ def list_count_lists(db, actor, scope):
         "name": count_list.name,
         "status": count_list.status,
         "hide_expected": count_list.hide_expected if actor.role == "admin" else count_list.hide_expected,
+        "folder_id": count_list.folder_id,
+        "folder_name": folders.get(count_list.folder_id, "Unfiled"),
         "part_count": part_counts.get(count_list.id, 0),
         "counted_count": counted_counts.get(count_list.id, 0),
         "created_at": iso(count_list.created_at),
@@ -829,7 +902,7 @@ def get_count_list(db, actor, list_id):
     return result
 
 
-def create_count_list(db, actor, name, hide_expected, part_numbers, family, product_type):
+def create_count_list(db, actor, name, hide_expected, part_numbers, family, product_type, folder_id=None):
     name = clean_text(name, "a count list name", 120, required=True)
     family = clean_text(family or "", "a product family", 120)
     product_type = clean_text(product_type or "", "a product type", 120)
@@ -861,7 +934,7 @@ def create_count_list(db, actor, name, hide_expected, part_numbers, family, prod
     if len(ordered) > 5000:
         raise ApiError(400, "This selection has {} products. A count list can hold 5000. Narrow the family, type, or part list.".format(len(ordered)))
     count_list = CountList(
-        id=str(uuid4()), name=name, status="draft", hide_expected=bool(hide_expected),
+        id=str(uuid4()), name=name, folder_id=_check_folder(db, folder_id), status="draft", hide_expected=bool(hide_expected),
         created_by=actor.id, created_at=now(),
     )
     db.add(count_list)

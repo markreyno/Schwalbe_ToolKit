@@ -54,6 +54,12 @@ Request a recount for the parts that need to be counted again. That clears their
 
 Administrators can expand the scan count under **Counted** in **Lists** or **Review**. Choose **−** to remove a scan by any employee. Check the employee, location and quantity before confirming. Unlock locked parts first. Approved lists are read-only.
 
+## Organize count lists
+
+In **Lists**, choose **New folder** to create a count period such as **2026 count** or **March**. Select a folder before creating a list. Older lists and lists created under **All folders** start in **Unfiled**. To move one, select the list and use **Move to folder** under **AP+ quantities**. Employees see open lists grouped by folder.
+
+Choose **Master list** to see each part number once for the selected folder. Select a part to inspect its source lists. **Refresh totals** includes the latest submitted counts. All statuses, including drafts, contribute their list-specific expected quantities. Variance stays pending until each contributing list has a count. **All folders** adds all periods together, so select one period when comparing a physical count with AP+.
+
 ## Count together across warehouses
 
 Each team signs in with its own employee account in the browser or phone PWA and opens the same list. Split the work by area or bay. WH1 BS bay 1 and WH2 BS bay 1 are distinct locations. Their scans add to the same part total, and each counter edits their own scans. To prevent duplicate counts, only one employee can count a given part in the same area and bay. Confirm all teams have finished that part before locking it. Locking a part stops further scans of that part across all areas on this list.

@@ -92,7 +92,15 @@ async function listCounts() {
   el('choices').replaceChildren();
   const lists = await request('count-lists');
   if (!lists.length) notice('No lists are open. Ask an administrator to open a count list.');
+  const groups = new Map();
   for (const list of lists) {
+    const folder = list.folder_name || 'Unfiled';
+    if (!groups.has(folder)) {
+      const group = node('section', '');
+      group.append(node('h3', folder));
+      el('choices').append(group);
+      groups.set(folder, group);
+    }
     const button = document.createElement('button');
     button.textContent = list.name + ' · ' + list.counted_count + ' of ' + list.part_count + ' SKUs counted';
     button.onclick = () => run(async () => {
@@ -108,7 +116,7 @@ async function listCounts() {
         () => refresh().catch(error => notice(error.message, true)));
       window.scrollTo(0, 0);
     });
-    el('choices').append(button);
+    groups.get(folder).append(button);
   }
 }
 

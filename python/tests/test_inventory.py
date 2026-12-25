@@ -299,6 +299,46 @@ class InventoryApiTests(unittest.TestCase):
             "area": "WH1_BS", "bay": "1", "code": "T-100", "mode": "auto", "idempotency_key": "duplicate-worker"})
         self.assertEqual(duplicate.status_code, 409)
 
+    def test_count_folders_and_master(self):
+        self.add_product("T-100", qty=10)
+        self.add_product("T-200", qty=5)
+        admin = self.auth(self.admin)
+        employee = self.auth(self.employee())
+        url = "/api/count-lists"
+        first = self.open_list(["T-100"], name="West")
+        folder = self.client.post(url + "/folders", headers=admin, json={"name": "March"}).json()
+        fid = folder["id"]
+        self.assertEqual(self.client.post(url + "/folders", headers=admin, json={"name": "march"}).status_code, 409)
+        self.assertEqual(self.client.get(url + "/folders", headers=admin).json(), [folder])
+        dest = url + "/" + first["id"] + "/folder"
+        for endpoint in ["/folders", "/master"]:
+            self.assertEqual(self.client.get(url + endpoint, headers=employee).status_code, 403)
+        self.assertEqual(self.client.patch(dest, headers=employee, json={"folder_id": fid}).status_code, 403)
+        self.assertEqual(self.client.patch(dest, headers=admin, json={"folder_id": "missing"}).status_code, 404)
+        second = self.client.post(url, headers=admin, json=dict(
+            name="East", folder_id=fid, part_numbers=["T-100", "T-200"])).json()
+        self.assertEqual(second["folder_id"], fid)
+
+        def master(scope):
+            return self.client.get(url + "/master", headers=admin, params={"folder": scope}).json()
+
+        self.assertEqual(len(master("unfiled")), 1)
+        self.assertEqual(len(master(fid)), 2)
+        self.assertEqual(len(master("all")), 2)
+        self.client.patch(dest, headers=admin, json={"folder_id": fid}).raise_for_status()
+        self.assertEqual(master("unfiled"), [])
+        self.assertEqual(self.client.get(url, headers=employee).json()[0]["folder_name"], "March")
+        for i, code in enumerate(["1", "T-100", "2", "T-100"]):
+            self.client.post(url + "/" + first["id"] + "/scan", headers=employee, json=dict(
+                area="WH1_BS", bay="1" if i < 2 else "2", code=code, mode="auto",
+                idempotency_key=f"master-scan-{i}")).raise_for_status()
+        row = master(fid)[0]
+        self.assertEqual((row["actual_qty"], row["expected_qty"], row["counted"]), (2, 20, 1))
+        self.assertEqual(len(row["sources"]), 2)
+        self.client.patch(dest, headers=admin, json={"folder_id": None}).raise_for_status()
+        self.assertEqual(master(fid)[0]["actual_qty"], 0)
+        self.assertEqual(master("unfiled")[0]["actual_qty"], 2)
+
     def test_admin_removes_other_counters_scans(self):
         self.add_product("T-100", qty=3)
         url = "/api/count-lists/" + self.open_list(["T-100"], hide=False)["id"]

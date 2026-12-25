@@ -81,6 +81,8 @@ export type CountItem = {
 };
 
 export type CountList = {
+  folder_id?: string | null;
+  folder_name?: string;
   id: string;
   name: string;
   status: string;

@@ -340,6 +340,11 @@ footer > span:last-child { display: flex; gap: 8px; align-items: center; font-we
   font-size: 14px;
 }
 
+.inv-folders { margin: 20px 0; display: grid; gap: 14px; }
+.inv-folders .inv-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+.inv-folders .inv-actions label { display: grid; gap: 10px; margin: 0; min-width: 0; flex: 1 1 176px; max-width: 280px; }
+.inv-folders label span, .inv-folders .inv-secondary { display: flex; align-items: center; gap: 10px; }
+.inv-folders .inv-actions :is(select, input, button) { min-width: 0; height: 44px; margin: 0; }
 .inv-admin-scans { margin-top: 8px; white-space: normal; }
 .inv-admin-scans summary { cursor: pointer; font-weight: 600; }
 .inv-admin-scans > div {

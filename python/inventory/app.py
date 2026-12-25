@@ -94,7 +94,16 @@ class LooseIn(BaseModel):
     quantity: int
 
 
+class FolderIn(BaseModel):
+    name: str
+
+
+class MoveListIn(BaseModel):
+    folder_id: Optional[str]
+
+
 class CountListIn(BaseModel):
+    folder_id: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
     name: str
     hide_expected: bool = False
@@ -203,6 +212,9 @@ def create_app(settings, engine=None, *, standalone=False):
         engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
     _enable_sqlite_fk(engine)
     Base.metadata.create_all(engine)
+    if "folder_id" not in {col["name"] for col in inspect(engine).get_columns("count_lists")}:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE count_lists ADD COLUMN folder_id VARCHAR(36) REFERENCES count_folders(id)"))
     # create_all skips indexes on existing tables. Install both narrower constraints
     # before retiring the old global index, keeping existing location IDs intact.
     with engine.begin() as conn:
@@ -454,7 +466,7 @@ def create_app(settings, engine=None, *, standalone=False):
 
     @app.post("/api/count-lists")
     def post_count_list(body: CountListIn, admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.create_count_list(db, admin, body.name, body.hide_expected, body.part_numbers, body.product_family, body.product_type)
+        return service.create_count_list(db, admin, body.name, body.hide_expected, body.part_numbers, body.product_family, body.product_type, body.folder_id)
 
     @app.get("/api/count-lists")
     def count_lists(scope: str = "", user: User = Depends(current_user), db=Depends(get_db)):
@@ -463,6 +475,22 @@ def create_app(settings, engine=None, *, standalone=False):
         if user.role == "admin" and scope == "":
             scope = "all"
         return service.list_count_lists(db, user, scope)
+
+    @app.get("/api/count-lists/folders")
+    def folders(admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.count_folders(db)
+
+    @app.post("/api/count-lists/folders")
+    def add_folder(body: FolderIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.create_folder(db, admin, body.name)
+
+    @app.patch("/api/count-lists/{list_id}/folder")
+    def move_list(list_id: str, body: MoveListIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.move_list(db, admin, list_id, body.folder_id)
+
+    @app.get("/api/count-lists/master")
+    def master(folder: str = "all", admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.master_count(db, folder)
 
     @app.get("/api/count-lists/{list_id}")
     def count_list(list_id: str, user: User = Depends(current_user), db=Depends(get_db)):

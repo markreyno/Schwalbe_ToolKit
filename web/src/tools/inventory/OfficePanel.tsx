@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FolderBar, masterColumns, SourceLists, type CountFolder, type MasterPart } from "../../../../shared/CountFolders";
 import { AdminScanHistory, type AdminScan } from "../../../../shared/AdminScanHistory";
 import { downloadCount, request } from "./api";
 import { DataExplorer, type ExplorerColumn } from "./DataExplorer";
@@ -29,6 +30,10 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [draftDescription, setDraftDescription] = useState("");
   const [draftName, setDraftName] = useState("");
   const [draftExpected, setDraftExpected] = useState("0");
+  const [folders, setFolders] = useState<CountFolder[]>([]);
+  const [folder, setFolder] = useState("all");
+  const [master, setMaster] = useState<MasterPart[] | null>(null);
+  const [selectedPartTotal, setSelectedPartTotal] = useState<string | null>(null);
   const [lists, setLists] = useState<CountList[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
@@ -67,6 +72,47 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     return all;
   }
 
+  function selectFolder(id: string) {
+    setFolder(id);
+    setMaster(null);
+    setSelectedListId(null);
+    setListDetail(null);
+    setStatusFilters([]);
+    cancelDeleteConfirm();
+  }
+
+  async function createFolder(name: string) {
+    let created = false;
+    await run(async () => {
+      const next = await request<CountFolder>(session, "/api/count-lists/folders", { method: "POST", json: { name } });
+      setFolders(current => [...current, next].sort((a, b) => a.name.localeCompare(b.name)));
+      selectFolder(next.id);
+      setNotice(`Created “${next.name}”. Create a list here or move an existing one from All folders.`);
+      created = true;
+    });
+    return created;
+  }
+
+  function moveList(list: CountList, target: string) {
+    void run(async () => {
+      await request(session, `/api/count-lists/${list.id}/folder`, {
+        method: "PATCH", json: { folder_id: target || null },
+      });
+      await refreshLists();
+      if (folder !== "all") selectFolder(target || "unfiled");
+      setNotice(`Moved “${list.name}” to ${folders.find(f => f.id === target)?.name || "Unfiled"}.`);
+    });
+  }
+
+  function showMaster(scope = folder) {
+    void run(async () => {
+      const rows = await request<MasterPart[]>(session, "/api/count-lists/master?folder=" + encodeURIComponent(scope));
+      setSelectedPartTotal(null);
+      setMaster(rows);
+      setCreateOpen(false);
+    });
+  }
+
   async function refreshLists() {
     setLists(await request<CountList[]>(session, "/api/count-lists?scope=all"));
   }
@@ -96,7 +142,9 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         await loadAllProducts();
       }
       if (section === "lists") {
-        await Promise.all([refreshLists(), loadAllProducts()]);
+        setMaster(null);
+        await Promise.all([refreshLists(), loadAllProducts(),
+          request<CountFolder[]>(session, "/api/count-lists/folders").then(setFolders)]);
       }
       if (section === "review") await refreshLists();
       if (section === "audit") setAudit((await request<{ items: AuditItem[] }>(session, "/api/audit?limit=100")).items);
@@ -175,6 +223,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         method: "POST",
         json: {
           name: listName.trim(),
+          folder_id: folder === "all" || folder === "unfiled" ? null : folder,
           hide_expected: hideExpected,
           part_numbers: parts,
         },
@@ -299,9 +348,9 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   }
 
   const visibleLists = useMemo(() => {
-    if (!statusFilters.length) return lists;
-    return lists.filter(list => statusFilters.includes(list.status));
-  }, [lists, statusFilters]);
+    return lists.filter(list => (folder === "all" || (list.folder_id || "unfiled") === folder)
+      && (!statusFilters.length || statusFilters.includes(list.status)));
+  }, [lists, statusFilters, folder]);
 
   const pickerProducts = useMemo(() => {
     const needle = pickerQuery.trim().toLowerCase();
@@ -364,7 +413,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       id: "name",
       label: "Name",
       sortValue: row => row.name,
-      render: row => <strong className="inv-explorer__name">{row.name}</strong>,
+      render: row => <><strong className="inv-explorer__name">{row.name}</strong><div className="inv-muted">{row.folder_name}</div></>,
     },
     {
       id: "status",
@@ -540,16 +589,22 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       <div className="inv-panel__head">
         <div>
           <h2>Count lists</h2>
-          <p className="inv-muted">Search, filter, and open a list to inspect status, AP+ expected quantities, and locked SKUs.</p>
+          <p className="inv-muted">Choose a folder to view its lists or check combined quantities by part number.</p>
         </div>
-        <button type="button" className="inv-primary" onClick={() => setCreateOpen(value => !value)}>
+        <div className="inv-actions">
+        <button type="button" className="inv-secondary" disabled={busy}
+          onClick={() => master ? setMaster(null) : showMaster()}>{master ? "Back to lists" : "Master list"}</button>
+        <button type="button" className="inv-primary" disabled={busy} onClick={() => { setMaster(null); setCreateOpen(value => !value); }}>
           {createOpen ? "Hide create form" : "Create list"}
         </button>
+        </div>
       </div>
+      <FolderBar folders={folders} busy={busy} value={folder}
+        select={id => { selectFolder(id); if (master) showMaster(id); }} create={createFolder} />
 
       {createOpen && (
         <div className="inv-create">
-          <h3>New count list</h3>
+          <h3>New count list · {folders.find(f => f.id === folder)?.name || "Unfiled"}</h3>
           <p className="inv-muted">Select products from the catalog. The list starts with each part’s current AP+ expected quantity. Leave expected quantities visible when the team should lock a SKU after the count matches.</p>
           <form onSubmit={createList}>
             <label>Name<input value={listName} onChange={event => setListName(event.target.value)} required/></label>
@@ -644,12 +699,23 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         </div>
       )}
 
-      <DataExplorer
+      {master ? <section>
+        <div className="inv-panel__head">
+          <h3>Master list · {master.length} unique parts</h3>
+          <button type="button" className="inv-secondary" disabled={busy} onClick={() => showMaster()}>Refresh totals</button>
+        </div>
+        <p className="inv-muted">Includes all list statuses in the selected folders. Expected and counted quantities are added across lists, including repeated counts. Select a part to see each list.</p>
+        <DataExplorer rows={master} columns={masterColumns} rowId={row => row.part_number}
+          searchPlaceholder="Filter by part, name or description" searchText={row => [row.part_number, row.product_name, row.description].join(" ")}
+          selectedId={selectedPartTotal} onSelect={row => setSelectedPartTotal(row.part_number)}
+          detailTitle={row => row.part_number} detailTabs={[{ id: "sources", label: "Source lists", render: row => <SourceLists row={row} /> }]}
+          emptyMessage="No parts in this selection." />
+      </section> : <DataExplorer
         rows={visibleLists}
         columns={listColumns}
         rowId={row => row.id}
-        searchPlaceholder="Filter lists by name or status"
-        searchText={row => `${row.name} ${row.status} ${statusLabel(row.status)}`}
+        searchPlaceholder="Filter by list, folder or status"
+        searchText={row => `${row.name} ${row.folder_name} ${row.status} ${statusLabel(row.status)}`}
         selectedId={selectedListId}
         onSelect={row => {
           setSelectedListId(row.id);
@@ -672,6 +738,12 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
               if (!detail) return <p className="inv-muted">Loading this list’s parts…</p>;
               return (
                 <div className="inv-list-expected">
+                  <label>Move to folder
+                    <select disabled={busy} value={row.folder_id || ""} onChange={event => moveList(row, event.target.value)}>
+                      <option value="">Unfiled</option>
+                      {folders.map(f => <option value={f.id} key={f.id}>{f.name}</option>)}
+                    </select>
+                  </label>
                   <p className="inv-muted">AP+ has no API for these numbers. Update unlocked SKUs from a new spreadsheet or by editing a quantity. A locked SKU already matched the count, so a later refresh leaves that expected quantity unchanged.</p>
                   {!frozen && (
                     <form onSubmit={event => importListExpected(row.id, event)}>
@@ -799,11 +871,11 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
             ),
           },
         ]}
-      />
+      />}
     </section>}
     {section === "review" && <section className="inv-panel">
       <h2>Counting progress</h2>
-      <label>Count list<select value={review?.id || ""} onChange={event => loadReview(event.target.value)}><option value="">Choose a list</option>{lists.map(list => <option key={list.id} value={list.id}>{list.name} · {list.status}</option>)}</select></label>
+      <label>Count list<select value={review?.id || ""} onChange={event => loadReview(event.target.value)}><option value="">Choose a list</option>{lists.map(list => <option key={list.id} value={list.id}>{list.folder_name} / {list.name} · {list.status}</option>)}</select></label>
       {review && <>
         <div className="inv-kpis"><div><strong>{review.totals?.counted ?? 0}</strong><span>counted</span></div><div><strong>{review.totals?.uncounted ?? 0}</strong><span>still open</span></div><div><strong>{review.totals?.discrepancies ?? 0}</strong><span>discrepancies</span></div></div>
         <div className="inv-table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Lock</th><th>Locations</th><th>Teams</th></tr></thead><tbody>{(review.items || []).map(item => <tr key={item.part_number}><td><input type="checkbox" checked={checked.includes(item.part_number)} onChange={event => setChecked(current => event.target.checked ? [...current, item.part_number] : current.filter(part => part !== item.part_number))} aria-label={`Recount ${item.part_number}`}/></td><td>{item.part_number}</td><td>{item.description}</td><td>{item.expected_qty}</td><td>{item.counted ? item.actual_qty : "—"}

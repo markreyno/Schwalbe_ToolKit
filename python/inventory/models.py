@@ -71,8 +71,16 @@ class LooseStock(Base):
     __table_args__ = (UniqueConstraint("location_id", "part_number", name="uq_loose_location_part"),)
 
 
+class CountFolder(Base):
+    __tablename__ = "count_folders"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    name_key: Mapped[str] = mapped_column(String(240), unique=True)
+
+
 class CountList(Base):
     __tablename__ = "count_lists"
+    folder_id: Mapped[Optional[str]] = mapped_column(ForeignKey("count_folders.id"), nullable=True)
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(20), index=True)
