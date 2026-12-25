@@ -177,6 +177,82 @@ class InventoryApiTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/locations/scan", headers=self.auth(self.admin), json={"barcode": "OS-1", "area": "WH9"}).status_code, 422)
         self.assertEqual(first.status_code, 200)
 
+    def test_employee_bay_scans(self):
+        self.add_product("A")
+        self.add_product("B")
+        label = dict(barcode="00010", product_name="Marathon", description="HS498", part_number="A", pieces=10)
+        self.assertEqual(self.client.post("/api/products/labels", headers=self.auth(self.admin), json=label).status_code, 201)
+        opened = self.open_list(["A", "B"])
+        url = "/api/count-lists/" + opened["id"]
+        headers = self.auth(self.employee())
+
+        def scan(bay, code, key, area="WH1_BS"):
+            return self.client.post(url + "/scan", headers=headers, json=dict(
+                area=area, bay=bay, code=code, idempotency_key=key))
+
+        self.assertEqual(scan("R1", "A", "missing-bay-001").status_code, 422)
+        for bay, area in [("R1", "WH1_BS"), ("S1", "WH2_OS")]:
+            self.client.post("/api/locations/scan", headers=headers, json=dict(barcode=bay, area=area)).raise_for_status()
+        self.assertEqual(scan("R1", "00010", "test-bundle-001").json()["quantity"], 10)
+        self.assertTrue(scan("R1", "00010", "test-bundle-001").json()["replayed"])
+        self.assertEqual(scan("R1", "A", "test-single-002").json()["quantity"], 11)
+        self.assertEqual(scan("R1", "B", "test-single-003").json()["quantity"], 1)
+        self.assertEqual(scan("S1", "A", "wrong-area-004").status_code, 422)
+        self.assertEqual(scan("S1", "A", "test-shelf-005", "WH2_OS").json()["quantity"], 1)
+        self.assertEqual(scan("R1", "UNKNOWN", "unknown-code-006").status_code, 422)
+        item = self.client.get(url, headers=headers).json()["items"][0]
+        self.assertEqual(item["actual_qty"], 12)
+        self.assertEqual(item["product_name"], "Marathon")
+        self.assertEqual(item["barcodes"][0]["pieces"], 10)
+        self.assertNotIn("expected_qty", item)
+
+    def test_individual_scan_edits(self):
+        label = dict(barcode="PACK10", product_name="Marathon", description="HS498", part_number="A", pieces=10)
+        self.client.post("/api/products/labels", headers=self.auth(self.admin), json=label).raise_for_status()
+        url = "/api/count-lists/" + self.open_list(["A"])["id"]
+        headers = self.auth(self.employee())
+        self.client.post("/api/locations/scan", headers=headers, json=dict(barcode="R1", area="WH1_BS")).raise_for_status()
+
+        def item():
+            return self.client.get(url, headers=headers).json()["items"][0]
+
+        def scan(i):
+            return self.client.post(url + "/scan", headers=headers, json=dict(
+                area="WH1_BS", bay="R1", code="A" if i else "PACK10", idempotency_key=f"scan-history-{i}"))
+
+        scan(0).raise_for_status()
+        scan(0).raise_for_status()
+        # Simulate the first release, which stored a receipt but no scan row.
+        from inventory.models import BayScan
+        from inventory.service import restore_scan_history
+        with self.app.state.session_factory() as db:
+            db.query(BayScan).delete()
+            restore_scan_history(db)
+            db.commit()
+            restore_scan_history(db)
+            db.commit()
+        self.assertEqual(len(item()["scans"]), 1)
+        self.assertEqual(item()["actual_qty"], 10)
+        first = item()["scans"][0]
+        path = url + "/scans/" + first["id"]
+        update = {"packages": 20, "version": 1}
+        other = self.auth(self.employee("another"))
+        self.assertEqual(self.client.patch(path, headers=other, json=update).status_code, 403)
+        self.assertEqual(self.client.patch(path, headers=headers, json=dict(packages=1.5, version=1)).status_code, 422)
+        self.client.patch(path, headers=headers, json=update).raise_for_status()
+        self.assertEqual(item()["actual_qty"], 200)
+        self.assertEqual(self.client.patch(path, headers=headers, json=update).status_code, 409)
+        for i in range(1, 15):
+            scan(i).raise_for_status()
+        logs = item()["scans"]
+        self.assertEqual(len(logs), 15)
+        self.assertEqual(item()["actual_qty"], 214)
+        self.client.patch(url + "/scans/" + logs[1]["id"], headers=headers, json=update).raise_for_status()
+        self.assertEqual(item()["actual_qty"], 233)
+        self.assertEqual(item()["scans"][0]["packages"], 20)
+        self.client.post(url + "/review", headers=self.auth(self.admin)).raise_for_status()
+        self.assertEqual(self.client.patch(path, headers=headers, json=update).status_code, 409)
+
     def test_manual_product_labels(self):
         url = "/api/products/labels"
         headers = self.auth(self.admin)

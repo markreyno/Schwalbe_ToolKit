@@ -48,7 +48,22 @@ export function placeLabel(row: CountLocation) {
   return row.kind === "pallet" && row.pallet_key ? `${place} pallet ${row.pallet_key}` : place;
 }
 
+export type BayScanLog = {
+  id: string;
+  area: string;
+  bay: string;
+  code: string;
+  pieces: number;
+  packages: number;
+  scanned_at: string;
+  version: number;
+  editable: boolean;
+};
+
 export type CountItem = {
+  scans?: BayScanLog[];
+  product_name?: string;
+  barcodes?: Product["barcodes"];
   part_number: string;
   description: string;
   counted: boolean;

@@ -3,6 +3,7 @@ const CACHE_VERSION = '__PWA_CACHE_VERSION__';
 const CACHE = `schwalbe-toolkit-connect-${CACHE_VERSION}`;
 const ASSET_PATHS = [
   '/hub.css',
+  '/inventory.js',
   '/connectPwaMobile.js',
   '/pwaInstallUi.js',
   '/install.js',

@@ -132,6 +132,18 @@ class CountEntry(Base):
     )
 
 
+class BayScan(Base):
+    __tablename__ = "bay_scans"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entry_id: Mapped[str] = mapped_column(ForeignKey("count_entries.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(String(36))
+    code: Mapped[str] = mapped_column(String(80))
+    pieces: Mapped[int] = mapped_column(Integer)
+    packages: Mapped[int] = mapped_column(Integer, default=1)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SubmissionReceipt(Base):
     __tablename__ = "submission_receipts"
     idempotency_key: Mapped[str] = mapped_column(String(80), primary_key=True)

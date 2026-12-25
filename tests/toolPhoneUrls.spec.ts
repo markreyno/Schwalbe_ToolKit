@@ -32,6 +32,7 @@ test.describe('toolPhoneUrls host resolution', () => {
       addresses: ['https://192.168.1.50:48732'],
       qrUrl: 'https://192.168.1.50:48732/'
     });
+    expect(tools[2]).toMatchObject({ id: 'inventory-management', url: '/inventory', ready: true });
     expect(tools[0].ready).toBe(true);
     expect(tools[0].url).toBe('https://192.168.1.50:48731/');
     expect(tools[0].url).not.toContain('key=');

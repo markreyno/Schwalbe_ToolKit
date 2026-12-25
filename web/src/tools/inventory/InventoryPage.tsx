@@ -1,10 +1,12 @@
 import { useMemo, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Package } from 'lucide-react';
 import { api } from '../../api';
+import { BayCountPage } from './BayCountPage';
 import { OfficePanel } from './OfficePanel';
-import type { InventoryUser, Session } from './types';
+import { request } from './api';
+import type { CountList, InventoryUser, Session } from './types';
 type OfficeTab = 'products' | 'lists' | 'review' | 'audit';
 
 const OFFICE_TABS: [OfficeTab, string][] = [
@@ -16,6 +18,8 @@ const OFFICE_TABS: [OfficeTab, string][] = [
 
 
 export function InventoryPage() {
+  const [params, setParams] = useSearchParams();
+  const listId = params.get("list");
   const [tab, setTab] = useState<OfficeTab>('products');
   useEffect(() => {
     localStorage.removeItem('schwalbe.inventory.session');
@@ -30,6 +34,9 @@ export function InventoryPage() {
   const session = useMemo<Session | null>(() => data
     ? { apiBase: '/api/inventory', token: '', user: data }
     : null, [data]);
+  if (!error && session?.user.role === 'employee' && listId) {
+    return <BayCountPage key={listId} listId={listId} session={session} />;
+  }
   return (
     <>
       <Link className="back-link" to="/">
@@ -44,7 +51,9 @@ export function InventoryPage() {
           <h1>Inventory Management</h1>
         </div>
       </header>
-      <p className="subtitle">Manage products, build count lists and review inventory with your employee account.</p>
+      <p className="subtitle">{session?.user.role === 'admin'
+        ? 'Manage products, build count lists and review inventory.'
+        : 'View open count lists and check progress by SKU.'}</p>
       {error ? <p className="freight-error" role="alert">{error.message}</p>
         : !session ? <p>Opening inventory…</p>
         : session.user.role === 'admin' ? (
@@ -66,8 +75,41 @@ export function InventoryPage() {
               <OfficePanel session={session} section={tab} onUnauthorized={() => void refetch()} />
             </>
           ) : (
-            <p className="inv-muted">Inventory management requires an administrator account.</p>
+            <EmployeeLists employeeId={session.user.id} open={list => setParams({ list })} />
           )}
     </>
+  );
+}
+
+function EmployeeLists({ employeeId, open }: { employeeId: string; open: (id: string) => void }) {
+  const lists = useQuery({
+    queryKey: ['inventory', employeeId, 'available'],
+    queryFn: () => request<CountList[]>({ apiBase: '/api/inventory' }, '/api/count-lists?scope=available'),
+    refetchInterval: 15000,
+    retry: false,
+    gcTime: 0,
+  });
+  return (
+    <section className="inv-panel">
+      <div className="inv-panel__head">
+        <h2>Count lists</h2>
+        <button className="inv-secondary" disabled={lists.isFetching}
+          onClick={() => { void lists.refetch(); }}>Refresh</button>
+      </div>
+      {lists.error ? <p role="alert">{lists.error.message}</p>
+        : !lists.data ? <p>Loading count lists…</p>
+        : !lists.data.length ? <p className="inv-muted">No lists are open for counting. Ask an administrator to select “Open for counting” in Inventory Management → Lists.</p>
+        : (
+          <div className="inv-cards">
+            {lists.data.map(list => (
+              <button key={list.id} type="button"
+                onClick={() => open(list.id)}>
+                {list.name}
+                <small>{list.counted_count} of {list.part_count} SKUs counted</small>
+              </button>
+            ))}
+          </div>
+        )}
+    </section>
   );
 }

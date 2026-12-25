@@ -419,6 +419,18 @@ footer > span:last-child { display: flex; gap: 8px; align-items: center; font-we
 .inv-explorer__table th { color: #526b79; font-size: 12px; background: #f8fbfd; }
 .inv-explorer__table tbody tr { cursor: pointer; }
 .inv-explorer__table tbody tr:hover { background: #f4f8fb; }
+.inv-explorer__table tbody tr.inv-explorer__subrow { cursor: default; background: var(--surface-page); }
+.inv-scan-history { margin: 3px 0 3px 18px; padding-left: 16px; border-left: 3px solid var(--brand-blue); }
+.inv-scan-history ol { margin: 6px 0 0; padding-left: 24px; }
+.inv-scan-history li { padding: 8px 0; border-top: 1px solid var(--border-default); }
+.inv-scan-history li::marker, .inv-scan-history small { color: var(--text-secondary); }
+.inv-scan-history small { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.inv-scan-history form { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.inv-scan-history form > span:first-child { flex: 1 1 165px; overflow-wrap: anywhere; }
+.inv-scan-math, .inv-scan-math label { display: flex; align-items: center; gap: 6px; margin: 0; }
+.inv-scan-math { font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+.inv-scan-math label input { width: 92px; }
+.inv-scan-history .inv-actions { justify-content: flex-end; }
 .inv-explorer__table tbody tr.is-selected { background: #e8f4fb; outline: 2px solid #080a0b; outline-offset: -2px; }
 .inv-explorer__sort { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
 .inv-explorer__sort.is-active { color: #080a0b; }

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 
 export type ExplorerColumn<T> = {
@@ -14,6 +14,7 @@ type SortDir = 'asc' | 'desc';
 type DataExplorerProps<T> = {
   rows: T[];
   columns: ExplorerColumn<T>[];
+  rowDetail?: (row: T) => ReactNode;
   rowId: (row: T) => string;
   searchPlaceholder?: string;
   searchText: (row: T) => string;
@@ -37,6 +38,7 @@ export function DataExplorer<T>({
   rows,
   columns,
   rowId,
+  rowDetail,
   searchPlaceholder = 'Filter by attribute or text',
   searchText,
   selectedId,
@@ -204,9 +206,10 @@ export function DataExplorer<T>({
             {pageRows.map(row => {
               const id = rowId(row);
               const selectedRow = id === selectedId;
+              const detail = rowDetail?.(row);
               return (
+                <Fragment key={id}>
                 <tr
-                  key={id}
                   className={selectedRow ? 'is-selected' : undefined}
                   tabIndex={0}
                   aria-selected={selectedRow}
@@ -224,6 +227,8 @@ export function DataExplorer<T>({
                     </td>
                   ))}
                 </tr>
+                {detail && <tr className="inv-explorer__subrow"><td colSpan={columns.length}>{detail}</td></tr>}
+                </Fragment>
               );
             })}
             {pageRows.length === 0 && (

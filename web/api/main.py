@@ -426,7 +426,7 @@ def admin_status(request: Request) -> dict:
 @app.api_route("/api/inventory/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"])
 async def inventory(request: Request, path: str):
     actor = signed_in(request)
-    if not re.fullmatch(r"auth/me|(?:audit|products|count-lists)(?:/[a-zA-Z0-9_-]+)*", path):
+    if not re.fullmatch(r"auth/me|locations/scan|(?:audit|products|count-lists)(?:/[a-zA-Z0-9_-]+)*", path):
         raise HTTPException(404, "Unknown inventory endpoint.")
     if request.method != "GET" and not allows_write(request):
         raise HTTPException(403, "Same-origin requests only.")

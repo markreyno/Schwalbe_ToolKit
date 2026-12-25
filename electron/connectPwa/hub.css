@@ -477,3 +477,71 @@ html.pwa-installed [data-pwa-install] {
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+.phone-inventory [hidden] { display: none; }
+.phone-inventory nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.phone-inventory .back-link { padding: 14px 0; color: var(--text-muted); }
+.phone-inventory h2 { margin: 0; overflow-wrap: anywhere; }
+.phone-inventory label {
+  display: block;
+  margin-top: 16px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.phone-inventory input, .phone-inventory select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 16px;
+  color: var(--brand-ink);
+  background: var(--surface-card, white);
+  min-height: 48px;
+}
+.phone-inventory button, .phone-inventory .photo-button {
+  background: var(--brand-blue);
+  color: var(--brand-ink);
+  border-radius: 10px;
+  padding: 13px 16px;
+  min-height: 46px;
+  font-weight: 650;
+  font-size: 15px;
+  text-align: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.phone-inventory button:disabled { opacity: .6; }
+.phone-inventory .primary {
+  background: var(--brand-ink);
+  color: var(--page-bg);
+  width: 100%;
+  margin-top: 20px;
+}
+.phone-inventory #choices button { width: 100%; margin-top: 10px; text-align: left; overflow-wrap: anywhere; }
+.phone-inventory #photo { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; }
+.phone-inventory .photo-button:has(+ input:focus-visible) { outline: 3px solid var(--focus); }
+.phone-inventory #preview { width: 100%; max-height: 340px; object-fit: contain; margin: 12px 0; }
+.phone-inventory small, .phone-inventory #description {
+  display: block;
+  margin-top: 8px;
+  color: var(--text-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.phone-inventory #notice:not(:empty) {
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--brand-blue);
+  overflow-wrap: anywhere;
+}
+.phone-inventory .problem { border-left: 4px solid var(--status-warn); }

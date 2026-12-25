@@ -101,6 +101,20 @@ class CountListIn(BaseModel):
     product_type: str = ""
 
 
+class ScanEditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    packages: int = Field(ge=1, le=1_000_000)
+    version: int = Field(ge=1)
+
+
+class BayScanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    area: str
+    bay: str
+    code: str
+    idempotency_key: str
+
+
 class CountLineIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     part_number: str
@@ -194,6 +208,9 @@ def create_app(settings, engine=None, *, standalone=False):
         db = session_factory()
         db.info["iterations"] = settings.iterations
         return db
+
+    with session_factory.begin() as db:
+        service.restore_scan_history(db)
 
     if standalone:
         service.seed_admin(open_session, settings)
@@ -471,6 +488,14 @@ def create_app(settings, engine=None, *, standalone=False):
             raise ApiError(400, "Upload an Excel .xlsx file exported from AP+.")
         content = await file.read(10 * 1024 * 1024 + 1)
         return service.import_list_expected(db, admin, list_id, content)
+
+    @app.patch("/api/count-lists/{list_id}/scans/{scan_id}")
+    def edit_scan(list_id: str, scan_id: str, body: ScanEditIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.edit_scan(db, user, list_id, scan_id, body.packages, body.version)
+
+    @app.post("/api/count-lists/{list_id}/scan")
+    def bay_scan(list_id: str, body: BayScanIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.scan_count_item(db, user, list_id, body.area, body.bay, body.code, body.idempotency_key)
 
     @app.post("/api/count-lists/{list_id}/entries")
     def entries(list_id: str, body: SubmitIn, user: User = Depends(current_user), db=Depends(get_db)):

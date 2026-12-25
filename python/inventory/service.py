@@ -18,7 +18,7 @@ from sqlalchemy.orm import selectinload
 
 from inventory.errors import ApiError
 from inventory.models import (
-    AuditEvent, CountEntry, CountList, CountListItem, CountSession, Location, LooseStock,
+    AuditEvent, BayScan, CountEntry, CountList, CountListItem, CountSession, Location, LooseStock,
     Pallet, Product, ProductBarcode, RecountRequest, SubmissionReceipt, User,
 )
 from inventory.security import hash_password, verify_password
@@ -773,7 +773,29 @@ def list_count_lists(db, actor, scope):
 def get_count_list(db, actor, list_id):
     count_list = _require_list(db, list_id)
     _employee_can_read(actor, count_list)
-    return progress_payload(db, actor, count_list)
+    result = progress_payload(db, actor, count_list)
+    parts = [item["part_number"] for item in result["items"]]
+    products = db.scalars(select(Product).options(selectinload(Product.barcodes)).where(Product.part_number.in_(parts)))
+    catalog = {p.part_number: p for p in products}
+    histories = {}
+    scans = db.execute(select(BayScan, CountEntry.part_number, Location.barcode, Location.area)
+        .join(CountEntry, BayScan.entry_id == CountEntry.id)
+        .join(Location, CountEntry.location_id == Location.id)
+        .where(CountEntry.count_list_id == list_id, CountEntry.status == "submitted")
+        .order_by(BayScan.scanned_at, BayScan.id))
+    for scan, part, bay, area in scans:
+        histories.setdefault(part, []).append({
+            "id": scan.id, "code": scan.code, "bay": bay, "area": AREAS[area]["label"],
+            "pieces": scan.pieces, "packages": scan.packages, "version": scan.version,
+            "scanned_at": iso(scan.scanned_at), "editable": scan.user_id == actor.id and count_list.status == "open",
+        })
+    for item in result["items"]:
+        item["scans"] = histories.get(item["part_number"], [])
+        product = catalog.get(item["part_number"])
+        if product:
+            item["product_name"] = product.product_name
+            item["barcodes"] = [barcode_payload(label) for label in product.barcodes]
+    return result
 
 
 def create_count_list(db, actor, name, hide_expected, part_numbers, family, product_type):
@@ -1084,8 +1106,132 @@ def _replay(receipt, actor, count_list_id, digest):
     return payload
 
 
+def restore_scan_history(db):
+    """Recover pre-history scans from receipts without adding to stock totals."""
+    missing = db.execute(select(CountEntry, Location.barcode, CountSession.started_by)
+        .join(Location, Location.id == CountEntry.location_id)
+        .join(CountSession, CountSession.id == CountEntry.session_id)
+        .where(CountSession.team_key.startswith("scan:"), CountEntry.status == "submitted",
+               ~select(BayScan.id).where(BayScan.entry_id == CountEntry.id).exists())).all()
+    for entry, bay, user_id in missing:
+        first = db.get(SubmissionReceipt, entry.idempotency_key)
+        if not first:
+            continue
+        receipts = db.scalars(select(SubmissionReceipt).where(
+            SubmissionReceipt.user_id == user_id, SubmissionReceipt.count_list_id == entry.count_list_id,
+            SubmissionReceipt.created_at >= first.created_at, SubmissionReceipt.created_at <= entry.submitted_at
+        ).order_by(SubmissionReceipt.created_at))
+        history = []
+        for receipt in receipts:
+            data = load_json(receipt.response_json, {})
+            if data.get("bay") == bay and data.get("part_number") == entry.part_number:
+                history.append(BayScan(id=str(uuid4()), entry_id=entry.id, user_id=user_id, code="",
+                                       pieces=data["pieces"], scanned_at=receipt.created_at))
+        if sum(scan.pieces for scan in history) == entry.quantity:
+            db.add_all(history)
+
+
+def edit_scan(db, actor, list_id, scan_id, packages, version):
+    count_list = _lock_list(db, list_id)
+    if count_list.status != "open":
+        raise ApiError(409, "This list is no longer open for counting.")
+    scan = db.get(BayScan, scan_id)
+    entry = db.get(CountEntry, scan.entry_id) if scan else None
+    if not entry or entry.count_list_id != list_id or entry.status != "submitted":
+        raise ApiError(404, "This scan is no longer on the list.")
+    if scan.user_id != actor.id:
+        raise ApiError(403, "You can only edit your own scans.")
+    if _list_item(db, count_list, entry.part_number).locked:
+        raise ApiError(409, "This part is locked.")
+    if version != scan.version:
+        raise ApiError(409, "This scan has changed. Refresh the list and check the quantity.")
+    previous = scan.packages
+    quantity = entry.quantity + (packages - previous) * scan.pieces
+    if quantity > 1_000_000:
+        raise ApiError(422, "Quantity exceeds the limit for this bay.")
+    entry.quantity = quantity
+    scan.packages = packages
+    scan.version += 1
+    bay = db.get(Location, entry.location_id).barcode
+    result = {"scan_id": scan.id, "part_number": entry.part_number, "bay": bay,
+              "packages": packages, "pieces": scan.pieces, "quantity": quantity}
+    record_audit(db, actor, "count.scan.edit", "count_list", list_id,
+                 f"Changed {entry.part_number} at {bay} from {previous} to {packages} × {scan.pieces}.",
+                 before={"packages": previous}, after=result)
+    db.flush()
+    return result
+
+
+def scan_count_item(db, actor, list_id, area, bay, code, key):
+    area = clean_area(area, required=True)
+    bay, code = clean_barcode(bay), clean_barcode(code)
+    key = clean_idempotency_key(key)
+    digest = body_hash({"area": area, "bay": bay, "code": code})
+    # Serialize increments with review, recount and other scans of this list.
+    count_list = _lock_list(db, list_id)
+    receipt = db.get(SubmissionReceipt, key)
+    if receipt:
+        return _replay(receipt, actor, list_id, digest)
+    if count_list.status != "open":
+        raise ApiError(409, "This list is no longer open for counting.")
+    location = find_location(db, bay)
+    if not location or location.area != area:
+        raise ApiError(422, "Scan a bay registered in the selected area.")
+    label = db.get(ProductBarcode, code)
+    product = db.get(Product, label.part_number) if label else find_product(db, code)
+    item = None if not product else db.scalar(select(CountListItem).where(
+        CountListItem.count_list_id == list_id, CountListItem.part_number == product.part_number))
+    if not item:
+        raise ApiError(422, "That barcode or part number is not on this list.")
+    if item.locked:
+        raise ApiError(409, "This part is locked. Ask an administrator to unlock it.")
+    part, pieces = product.part_number, label.pieces if label else 1
+    kind = AREAS[area]["storage"]
+    pallet = "Bay scan" if kind == "pallet" else ""
+    marker = dedupe_key(list_id, location.id, part, kind, pallet)
+    session_key = "scan:" + actor.id
+    entry = db.scalar(select(CountEntry).where(CountEntry.dedupe_key == marker, CountEntry.status == "submitted"))
+    stamp = now()
+    if entry:
+        if db.get(CountSession, entry.session_id).team_key != session_key:
+            raise ApiError(409, "Another counter already recorded this part at this bay. Check the count before continuing.")
+        entry.quantity += pieces
+        entry.submitted_at = stamp
+    else:
+        session = db.scalar(select(CountSession).where(CountSession.count_list_id == list_id,
+                                                       CountSession.team_key == session_key))
+        if not session:
+            name = (actor.display_name or actor.username)[:60]
+            session = CountSession(id=str(uuid4()), count_list_id=list_id, team_key=session_key,
+                                   team_name=name, member_one=name, member_two="", started_by=actor.id, created_at=stamp)
+            db.add(session)
+            db.flush()
+        for missing in db.scalars(select(CountEntry).where(CountEntry.count_list_id == list_id,
+                CountEntry.part_number == part, CountEntry.status == "submitted", CountEntry.kind == "unfound")):
+            missing.status = "voided"
+        entry = CountEntry(id=str(uuid4()), count_list_id=list_id, session_id=session.id, location_id=location.id,
+                           part_number=part, kind=kind, pallet_key=pallet, quantity=pieces, dedupe_key=marker,
+                           status="submitted", idempotency_key=key, submitted_at=stamp)
+        db.add(entry)
+    if entry.quantity > 1_000_000:
+        raise ApiError(422, "Quantity exceeds the limit for this bay.")
+    db.flush()
+    scan = BayScan(id=str(uuid4()), entry_id=entry.id, user_id=actor.id, code=code,
+                   pieces=pieces, scanned_at=stamp)
+    db.add(scan)
+    result = {"scan_id": scan.id, "part_number": part, "pieces": pieces, "bay": location.barcode, "quantity": entry.quantity}
+    db.add(SubmissionReceipt(idempotency_key=key, user_id=actor.id, count_list_id=list_id,
+                             body_hash=digest, response_json=dump_json(result), created_at=stamp))
+    record_audit(db, actor, "count.scan", "count_list", list_id,
+                 f"Scanned {pieces} of {part} at {area} {bay}.", after=result)
+    db.flush()
+    return result
+
+
 def submit_entries(db, actor, list_id, team, first, second, idempotency, location_barcode, lines):
     team = normalize_team(team)
+    if team_key(team).startswith("scan:"):
+        raise ApiError(422, "Choose a different team name.")
     first, second = distinct_pair(member_name(first, "the first team member"), member_name(second, "the second team member"))
     idempotency = clean_idempotency_key(idempotency)
     if not lines:
@@ -1297,7 +1443,7 @@ def export_count(db, actor, list_id):
             entry.pallet_key,
             entry.quantity,
             session.team_name if session else "",
-            "{} & {}".format(session.member_one, session.member_two) if session else "",
+            " & ".join(filter(None, (session.member_one, session.member_two))) if session else "",
             entry.status,
             iso(entry.submitted_at),
         ])

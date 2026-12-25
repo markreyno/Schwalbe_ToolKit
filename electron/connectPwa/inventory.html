@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f5f8fa">
+<title>Inventory Management · Schwalbe ToolKit</title>
+<link rel="stylesheet" href="/hub.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<script defer src="/inventory.js"></script>
+</head>
+<body>
+<main class="shell phone-inventory">
+  <nav><a class="back-link" href="/">← All tools</a><button id="logout" hidden>Sign out</button></nav>
+  <header class="page-heading">
+    <p class="eyebrow">SHIPPING &amp; WAREHOUSE</p>
+    <h1>Inventory Management</h1>
+    <p class="subtitle">Choose an open list to count stock by location.</p>
+  </header>
+  <p id="notice" role="status" tabindex="-1">Checking your session…</p>
+  <form class="panel" id="login" hidden>
+    <h2>Employee sign-in</h2>
+    <label>Email<input id="email" type="email" autocomplete="username" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <button class="primary">Sign in</button>
+  </form>
+  <section class="panel" id="lists" hidden>
+    <nav><h2>Open lists</h2><button id="refresh">Refresh</button></nav>
+    <div id="choices"></div>
+  </section>
+  <form id="count" hidden>
+    <section class="panel">
+      <nav><h2 id="title"></h2><button type="button" id="change">Change list</button></nav>
+      <label>Team name<input id="team" required maxlength="60"></label>
+      <label>First counter<input id="first" required></label>
+      <label>Second counter<input id="second" required></label>
+    </section>
+    <section class="panel">
+      <h2>Location</h2>
+      <label>Warehouse area<select id="area" required>
+        <option value="">Choose area</option>
+        <option value="WH1_BS">WH1 BS · Bulk racks</option>
+        <option value="WH1_OS">WH1 OS · Open shelves</option>
+        <option value="WH2_BS">WH2 BS · Bulk racks</option>
+        <option value="WH2_OS">WH2 OS · Open shelves</option>
+      </select></label>
+      <label>Location barcode<input id="barcode" autocomplete="off" required></label>
+      <small>Saving a count registers a new location barcode in this area.</small>
+      <label id="palletRow" hidden>Pallet ID<input id="pallet" maxlength="40" autocomplete="off"></label>
+    </section>
+    <section class="panel">
+      <h2>Stock count</h2>
+      <label class="photo-button" for="photo">Take a reference photo</label>
+      <input id="photo" type="file" accept="image/*" capture="environment">
+      <small>Preview only. Enter the SKU and pieces manually. Photos stay on this device.</small>
+      <img id="preview" alt="Stock reference" hidden>
+      <button type="button" id="remove" hidden>Remove photo</button>
+      <label>Find SKU<input id="search" type="search" placeholder="Part number or description"></label>
+      <label>SKU<select id="sku" required></select></label>
+      <p id="description"></p>
+      <label>Quantity in pieces<input id="qty" type="number" inputmode="numeric" min="0" max="1000000" step="1" required></label>
+      <button class="primary">Save count</button>
+    </section>
+  </form>
+</main>
+</body>
+</html>

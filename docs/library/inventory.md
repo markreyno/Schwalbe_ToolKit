@@ -52,6 +52,17 @@ Open the list when the team should start. Send it for review to stop new entries
 
 Request a recount for the parts that need to be counted again. That clears their submitted quantities and reopens the list. The old lines stay in the audit history and in the export's count-line sheet, marked voided.
 
+## Scan a bay in the browser
+
+1. Sign in as an employee and open **Inventory Management → Count lists**. Select an open list.
+2. Choose **WH1 BS**, **WH1 OS**, **WH2 BS** or **WH2 OS**. Scan the bay number and press Enter if your scanner does not send it automatically. A new bay is registered in the selected area.
+3. Check the active bay above the product field. Scan the side barcode for a bundle or an individual tire. A plain part number adds one piece. Each scan is recorded under your employee account on this list. Bulk scans are grouped by bay and part under **Bay scan**.
+4. Wait for confirmation before leaving. Use **Change bay** before scanning a new bay. Changing area or reopening the list also clears the active bay.
+
+The **Counted** column shows pieces counted against expected pieces, such as **20/100**, or just the counted quantity for blind lists. Each scan appears under its part, newest first. Choose **Edit** on your own scan to change the number of singles or boxes. Enter the total number of packages represented by that one scan. For example, 20 boxes × 10 pieces adds 200 pieces to the count. Other scans stay unchanged. Choose **Save** to apply the correction.
+
+If a scan cannot be confirmed, use **Retry scan** to avoid counting the same submission twice. For mistakes, ask an administrator to review the part and request a recount.
+
 ## Audit and accounts
 
 Every location registration, stock change, product import, count submission, recount, and approval is stored with the person, the time, and the previous and new values. Open **Audit** to read that history. Times are shown in Pacific time.

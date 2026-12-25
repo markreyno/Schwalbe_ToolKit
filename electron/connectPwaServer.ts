@@ -1,3 +1,4 @@
+import { phoneInventory } from './phoneInventory';
 import { hostStats } from './overview';
 import http from 'node:http';
 import https from 'node:https';
@@ -282,6 +283,16 @@ export class ConnectPwaServer {
       return;
     }
     const url = new URL(req.url || '/', 'http://local');
+    if ((url.pathname === '/inventory' || url.pathname.startsWith('/api/phone-inventory/')) &&
+        !('encrypted' in req.socket && req.socket.encrypted)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' });
+      res.end('Inventory requires an HTTPS connection.');
+      return;
+    }
+    if (url.pathname.startsWith('/api/phone-inventory/')) {
+      await phoneInventory(req, res, url.pathname.slice('/api/phone-inventory/'.length), () => this.readJsonBody(req, 8192));
+      return;
+    }
     if (url.pathname === '/api/hub' || url.pathname === '/api/hub/overview') {
       if (!isLoopbackIP(clientIP)) {
         res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -367,6 +378,8 @@ export class ConnectPwaServer {
     }
     const staticMap: Record<string, string> = {
       '/': 'connectPwaMobile.html',
+      '/inventory': 'inventory.html',
+      '/inventory.js': 'inventory.js',
       '/install': 'install.html',
       '/hub.css': 'hub.css',
       '/connectPwaMobile.js': 'connectPwaMobile.js',
@@ -389,6 +402,7 @@ export class ConnectPwaServer {
             : await this.readAsset(file);
       const cache =
         file === 'connectPwaMobile.html' ||
+        file.startsWith('inventory.') ||
         file === 'install.html' ||
         file === 'connectPwaMobile.js' ||
         file === 'pwaInstallUi.js' ||
