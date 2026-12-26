@@ -1,8 +1,10 @@
+import { barcodeColumns } from './ProductBarcodes';
 import { useState } from 'react';
 import { Folder, FolderPlus } from 'lucide-react';
 
 export type CountFolder = { id: string; name: string };
 export type MasterPart = {
+  barcodes: { barcode: string; pieces: number }[];
   part_number: string; product_name: string; description: string;
   expected_qty: number; actual_qty: number; counted: number;
   sources: { id: string; name: string; folder: string; status: string; expected_qty: number; actual_qty: number | null }[];
@@ -42,6 +44,7 @@ export const masterColumns = [
     render: (row: MasterPart) => <strong>{row.part_number}</strong> },
   { id: 'product', label: 'Product name', sortValue: (row: MasterPart) => row.product_name,
     render: (row: MasterPart) => <>{row.product_name}<div className="inv-muted">{row.description}</div></> },
+  ...barcodeColumns<MasterPart>(),
   { id: 'lists', label: 'Lists counted', sortValue: (row: MasterPart) => row.counted / row.sources.length,
     render: (row: MasterPart) => row.counted + ' / ' + row.sources.length },
   { id: 'expected', label: 'Expected', sortValue: (row: MasterPart) => row.expected_qty,

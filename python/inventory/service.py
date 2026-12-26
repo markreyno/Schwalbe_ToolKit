@@ -326,24 +326,71 @@ def _cell_text(row, mapping, key):
     return _excel_text(value)
 
 
-def import_label(db, actor, row, mapping, part, description, seen):
-    barcode = clean_barcode(_cell_text(row, mapping, "barcode"))
-    name = clean_text(_cell_text(row, mapping, "product_name"), "a product name", 160, required=True)
+def save_barcode_pair(db, actor, single, package, name, description, part, pieces, *, create_only=False):
+    single, package = clean_barcode(single), clean_barcode(package)
+    if single == package:
+        raise ApiError(422, "Single-unit and packaged-unit barcodes must be different.")
+    if pieces < 2:
+        raise ApiError(422, "A package must contain at least two pieces.")
+    with db.begin_nested():
+        first = save_label(db, actor, single, name, description, part, 1, create_only=create_only)
+        second = save_label(db, actor, package, name, description, part, pieces, create_only=create_only)
+    return "created" if "created" in (first, second) else "updated" if "updated" in (first, second) else "unchanged"
+
+
+def _validate_new_barcode(db, part, barcode, pieces):
+    if PART_RE.fullmatch(barcode):
+        other = find_product(db, barcode)
+        if other and (other.part_number.casefold() != part.casefold() or pieces != 1):
+            raise ApiError(409, "Barcode conflicts with an existing part number.")
+    if db.scalar(select(Location.id).where(func.lower(Location.barcode) == barcode.casefold())):
+        raise ApiError(409, "Barcode already belongs to a bay.")
+
+
+def update_barcodes(db, actor, product, changes):
+    before = product_payload(product, True)
+    current = {label.barcode: label for label in product.barcodes}
+    seen = set()
+    originals = set()
+    for change in changes:
+        code = clean_barcode(change.barcode)
+        if code in seen:
+            raise ApiError(422, "Use a different barcode for each packaging size.")
+        seen.add(code)
+        if change.original is not None:
+            label = current.get(change.original)
+            if not label or change.original in originals or label.pieces != change.original_pieces:
+                raise ApiError(409, "The barcode has changed. Refresh this product and try again.")
+            originals.add(change.original)
+            if (label.pieces == 1) != (change.pieces == 1):
+                raise ApiError(422, "A packaged unit must contain at least two pieces.")
+        if code != change.original:
+            if code in current or db.get(ProductBarcode, code):
+                raise ApiError(409, f"Barcode {code} is already registered.")
+            _validate_new_barcode(db, product.part_number, code, change.pieces)
+    for change in changes:
+        if change.original is None:
+            label = ProductBarcode(part_number=product.part_number, product_name=product.product_name)
+            product.barcodes.append(label)
+        else:
+            label = current[change.original]
+        label.barcode = change.barcode.strip()
+        label.pieces = change.pieces
+    product.updated_at = now()
     try:
-        pieces = parse_qty(row[mapping["pieces"]])
-        if pieces < 1:
-            raise ValueError
-    except (ValueError, OverflowError, IndexError):
-        raise ApiError(422, "Pieces must be a positive whole number.")
-    if barcode in seen:
-        raise ApiError(422, "Duplicate barcode in this file.")
-    status = save_label(db, actor, barcode, name, description, part, pieces)
-    seen.add(barcode)
-    return status
+        db.flush()
+    except IntegrityError as exc:
+        raise ApiError(409, "A barcode is already registered. Refresh this product.") from exc
+    after = product_payload(product, True)
+    record_audit(db, actor, "product.barcode", "product", product.part_number,
+                 f"Updated barcodes for {product.part_number}.", before=before, after=after)
+    return after
 
 
 def save_label(db, actor, barcode, name, description, part, pieces, *, create_only=False):
     label = db.get(ProductBarcode, barcode)
+    if not label:
+        _validate_new_barcode(db, part, barcode, pieces)
     if create_only and label:
         raise ApiError(409, "That barcode already exists. Use a different barcode for another pack size.")
     product = find_product(db, part)
@@ -388,13 +435,20 @@ def import_products(db, actor, content):
         created = updated = unchanged = skipped = 0
         errors = []
         seen = set()
+        legacy = {}
         for excel_row, row in enumerate(rows, start=1):
             if header is None:
                 if row and any(cell not in (None, "") for cell in row):
                     header = row
                     mapping = map_headers(header)
-                    if "pieces" in mapping and not {"barcode", "product_name"} <= mapping.keys():
-                        raise ApiError(400, "Include Barcode and Product Name with Pieces.")
+                    paired = "single_barcode" in mapping or "package_barcode" in mapping
+                    if paired and not {"single_barcode", "package_barcode", "product_name", "pieces"} <= mapping.keys():
+                        raise ApiError(400, "Include Single Unit Barcode, Packaged Unit Barcode, Product Name and Pieces per Package.")
+                    if not paired and ("barcode" in mapping or "pieces" in mapping):
+                        if not {"barcode", "product_name", "pieces"} <= mapping.keys():
+                            raise ApiError(400, "Include Barcode, Product Name and Pieces for each label.")
+                    elif not paired and "qty" not in mapping:
+                        raise ApiError(400, "Product imports require single-unit and packaged-unit barcodes.")
                 continue
             if row is None or all(cell in (None, "") for cell in row):
                 continue
@@ -405,7 +459,26 @@ def import_products(db, actor, content):
                 part = clean_part(_excel_text(raw_part))
                 description = clean_text(_cell_text(row, mapping, "description"), "a description", 400)
                 if "pieces" in mapping:
-                    status = import_label(db, actor, row, mapping, part, description, seen)
+                    name = clean_text(_cell_text(row, mapping, "product_name"), "a product name", 160, required=True)
+                    try:
+                        pieces = parse_qty(_cell_text(row, mapping, "pieces"))
+                        if pieces < 1:
+                            raise ValueError
+                    except (ValueError, OverflowError):
+                        raise ApiError(422, "Pieces must be a positive whole number.")
+                    if not paired:
+                        code = clean_barcode(_cell_text(row, mapping, "barcode"))
+                        if code in seen:
+                            raise ApiError(422, "Duplicate barcode in this file.")
+                        seen.add(code)
+                        legacy.setdefault(part.casefold(), []).append((excel_row, code, name, description, part, pieces))
+                        continue
+                    single = clean_barcode(_cell_text(row, mapping, "single_barcode"))
+                    package = clean_barcode(_cell_text(row, mapping, "package_barcode"))
+                    if single in seen or package in seen:
+                        raise ApiError(422, "Duplicate barcode in this file.")
+                    status = save_barcode_pair(db, actor, single, package, name, description, part, pieces)
+                    seen.update([single, package])
                     created += status == "created"
                     updated += status == "updated"
                     unchanged += status == "unchanged"
@@ -434,12 +507,13 @@ def import_products(db, actor, content):
             seen.add(key)
             existing = find_product(db, part)
             if existing is None:
-                product = Product(part_number=part, product_name=name, description=description, product_family=family, product_type=product_type, expected_qty=expected or 0, updated_at=now())
-                db.add(product)
-                db.flush()
-                created += 1
-                record_audit(db, actor, "product.create", "product", part, "Imported product {}.".format(part), after=product_payload(product, True))
+                skipped += 1
+                if len(errors) < 50:
+                    errors.append({"row": excel_row, "message": f"Add {part} with its barcodes before importing stock."})
                 continue
+            description = description or existing.description
+            family = family or existing.product_family
+            product_type = product_type or existing.product_type
             name = name or existing.product_name
             next_qty = existing.expected_qty if expected is None else expected
             before = product_payload(existing, True)
@@ -454,6 +528,21 @@ def import_products(db, actor, content):
             _apply_product(existing, description, family, product_type, next_qty)
             updated += 1
             record_audit(db, actor, "product.update", "product", existing.part_number, "Imported update for {}.".format(existing.part_number), before=before, after=product_payload(existing, True))
+        for labels in legacy.values():
+            try:
+                if not any(r[-1] == 1 for r in labels) or not any(r[-1] > 1 for r in labels):
+                    raise ApiError(422, "Include both single-unit and packaged-unit barcodes for this part.")
+                with db.begin_nested():
+                    statuses = [save_label(db, actor, code, name, description, part, pieces)
+                                for _, code, name, description, part, pieces in labels]
+                created += statuses.count("created")
+                updated += statuses.count("updated")
+                unchanged += statuses.count("unchanged")
+            except ApiError as exc:
+                skipped += len(labels)
+                for label in labels:
+                    if len(errors) < 50:
+                        errors.append({"row": label[0], "message": exc.detail})
         if header is None:
             raise ApiError(400, "The spreadsheet is empty.")
     finally:
@@ -716,6 +805,14 @@ def progress_payload(db, actor, count_list):
         names = {user.id: user.display_name for user in db.scalars(select(User).where(User.id.in_(ids)))}
     show_expected = show_expected_for(actor, count_list)
     visible = [_visible_item(item, show_expected) for item in summarized]
+    parts = [item["part_number"] for item in visible]
+    products = db.scalars(select(Product).options(selectinload(Product.barcodes)).where(Product.part_number.in_(parts)))
+    catalog = {p.part_number: p for p in products}
+    for item in visible:
+        product = catalog.get(item["part_number"])
+        if product:
+            item["product_name"] = product.product_name
+            item["barcodes"] = [barcode_payload(label) for label in product.barcodes]
     histories = _scan_histories(db, actor, count_list)
     for row in visible:
         row["scans"] = histories.get(row["part_number"], [])
@@ -846,6 +943,12 @@ def master_count(db, folder):
         row["sources"].append({"id": count_list.id, "name": count_list.name, "status": count_list.status,
                                "folder": folder_name or "Unfiled", "expected_qty": item.expected_qty,
                                "actual_qty": actual})
+    for row in parts.values():
+        row["barcodes"] = []
+    if parts:
+        for label in db.scalars(select(ProductBarcode).where(ProductBarcode.part_number.in_(parts))
+                                .order_by(ProductBarcode.barcode)):
+            parts[label.part_number]["barcodes"].append(barcode_payload(label))
     return list(parts.values())
 
 
@@ -891,14 +994,6 @@ def get_count_list(db, actor, list_id):
     _employee_can_read(actor, count_list)
     result = progress_payload(db, actor, count_list)
     result["counter_id"] = actor.id
-    parts = [item["part_number"] for item in result["items"]]
-    products = db.scalars(select(Product).options(selectinload(Product.barcodes)).where(Product.part_number.in_(parts)))
-    catalog = {p.part_number: p for p in products}
-    for item in result["items"]:
-        product = catalog.get(item["part_number"])
-        if product:
-            item["product_name"] = product.product_name
-            item["barcodes"] = [barcode_payload(label) for label in product.barcodes]
     return result
 
 

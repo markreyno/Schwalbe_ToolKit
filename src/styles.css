@@ -158,6 +158,11 @@ h1{font-weight:750;letter-spacing:-1.1px}.subtitle{color:#61717c}.eyebrow{color:
   font-size: 14px;
 }
 
+.inv-barcode-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 10px 0; }
+.inv-panel .inv-barcode-row label { flex: 1 1 170px; min-width: 0; margin: 0; }
+.inv-panel .inv-barcode-row label:first-child { flex: 2 1 240px; }
+.inv-barcode-row input { min-height: 44px; }
+.inv-barcodes { display: grid; gap: 6px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .inv-folders { margin: 20px 0; display: grid; gap: 14px; }
 .inv-folders .inv-actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
 .inv-folders .inv-actions label { display: grid; gap: 10px; margin: 0; min-width: 0; flex: 1 1 176px; max-width: 280px; }

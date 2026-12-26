@@ -194,6 +194,10 @@ test('inventory photo samples store verified single and mixed SKUs without video
     await form.getByLabel('Contents').selectOption('mixed');
     for (const id of [1, 2]) {
       await form.locator('[name=part' + id + ']').fill('001.01');
+      const barcode = form.locator('[name=barcode' + id + ']');
+      await barcode.fill('0001234' + id);
+      await barcode.press('Enter');
+      await expect(form.locator('[name=packages' + id + ']')).toBeFocused();
       await form.locator('[name=packages' + id + ']').fill(String(id + 1));
       await form.locator('[name=pieces' + id + ']').fill(String(id * 5));
       await form.locator('[name=visible' + id + ']').fill('1');
@@ -217,7 +221,7 @@ test('inventory photo samples store verified single and mixed SKUs without video
     const metadata = JSON.parse(await readFile(path.join(folder, 'metadata.json'), 'utf8'));
     expect(metadata).toMatchObject({ mode: 'inventory', packaging: 'bundles', layout: 'mixed',
       totals: { packages: 5, pieces: 40 }, processing_status: 'complete' });
-    expect(metadata.skus[1]).toMatchObject({ part_number: '002.02', visible_labels: 1, total_pieces: 30, label_photo: 'label-2.png' });
+    expect(metadata.skus[1]).toMatchObject({ part_number: '002.02', barcode: '00012342', visible_labels: 1, total_pieces: 30, label_photo: 'label-2.png' });
     expect(await readFile(path.join(folder, metadata.image))).toEqual(await readFile(photo));
     expect(await readFile(path.join(folder, 'label-2.png'))).toEqual(await readFile(photo));
     expect(metadata).not.toHaveProperty('video_file');
@@ -225,6 +229,7 @@ test('inventory photo samples store verified single and mixed SKUs without video
     const desktop = page.locator('.pv-count');
     await desktop.locator('[name=pallet]').setInputFiles(photo);
     await desktop.locator('[name=part1]').fill('11159055.01');
+    await desktop.locator('[name=barcode1]').fill('00012343');
     await desktop.locator('[name=packages1]').fill('20');
     await desktop.locator('[name=pieces1]').fill('10');
     await desktop.getByRole('checkbox').check();

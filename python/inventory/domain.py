@@ -159,9 +159,11 @@ def map_headers(header_row):
     mapping = {}
     groups = (
         ("part", PART_HEADERS),
+        ("single_barcode", {"single barcode", "single-unit barcode", "single unit barcode", "unit barcode"}),
+        ("package_barcode", {"package barcode", "packaged-unit barcode", "packaged unit barcode", "bundle barcode", "pack barcode"}),
         ("barcode", {"barcode", "bar code", "scan barcode", "side barcode", "ean", "ean13", "gtin"}),
         ("product_name", {"product name", "tire name"}),
-        ("pieces", {"pieces", "pcs", "pieces per scan", "pieces per bundle", "bundle size"}),
+        ("pieces", {"pieces", "pcs", "pieces per scan", "pieces per bundle", "pieces per package", "bundle size"}),
         ("description", DESC_HEADERS),
         ("family", FAMILY_HEADERS),
         ("type", TYPE_HEADERS),

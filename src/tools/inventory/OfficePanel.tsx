@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { BarcodeFields, barcodeChanges, barcodeDrafts, barcodeColumns, BarcodeHeaders, BarcodeCells } from "../../../shared/ProductBarcodes";
 import { FolderBar, masterColumns, SourceLists, type CountFolder, type MasterPart } from "../../../shared/CountFolders";
 import { AdminScanHistory, type AdminScan } from "../../../shared/AdminScanHistory";
 import { downloadCount, request } from "./api";
@@ -29,6 +30,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [draftPart, setDraftPart] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [draftName, setDraftName] = useState("");
+  const [codes, setCodes] = useState(() => barcodeDrafts(null));
   const [draftExpected, setDraftExpected] = useState("0");
   const [folders, setFolders] = useState<CountFolder[]>([]);
   const [folder, setFolder] = useState("all");
@@ -118,6 +120,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   }
 
   function fillProductForm(product: Product | null) {
+    setCodes(barcodeDrafts(product));
     setDraftPart(product?.part_number || "");
     setDraftDescription(product?.description || "");
     setDraftName(product?.product_name || "");
@@ -165,7 +168,8 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       const result = await request<Product>(session, addingProduct ? "/api/products/labels" : "/api/products", {
         method: addingProduct ? "POST" : "PATCH",
         json: addingProduct ? {
-          barcode: data.get("barcode"),
+          single_barcode: data.get("single_barcode"),
+          package_barcode: data.get("package_barcode"),
           product_name: data.get("product_name"),
           description: draftDescription,
           part_number: part,
@@ -174,6 +178,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
           part_number: part,
           description: draftDescription,
           product_name: draftName,
+          barcode_changes: barcodeChanges(codes),
           expected_qty: Number(draftExpected || 0),
         },
       });
@@ -182,7 +187,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       setAddingProduct(false);
       setSelectedPart(result.part_number);
       fillProductForm(saved);
-      setNotice(addingProduct ? "Product barcode added." : "Product updated.");
+      setNotice(addingProduct ? "Product and both barcodes saved." : "Product updated.");
     });
   }
 
@@ -356,7 +361,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     const needle = pickerQuery.trim().toLowerCase();
     return catalog.filter(product => {
       if (!needle) return true;
-      return `${product.part_number} ${product.description} ${product.product_name}`
+      return `${product.part_number} ${product.description} ${product.product_name} ${product.barcodes?.map(b => b.barcode).join(" ") || ""}`
         .toLowerCase()
         .includes(needle);
     });
@@ -398,8 +403,9 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       id: "description",
       label: "Description",
       sortValue: row => row.description || "",
-      render: row => <>{row.description || "—"}{row.barcodes?.map(label => <div key={label.barcode}>{label.barcode} · {label.pieces} pcs</div>)}</>,
+      render: row => row.description || "—",
     },
+    ...barcodeColumns<Product>(),
     {
       id: "expected",
       label: "Expected",
@@ -504,7 +510,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       {importOpen && (
         <div className="inv-create">
           <h3>Import products or AP+ stock</h3>
-          <p className="inv-muted">Use the first sheet of an .xlsx file. For Zebra scans, use Barcode, Product Name, Description, Part Number and Pieces. Use one row per barcode. Enter 1 for a single tire and the bundle size for a pack. Format barcodes and part numbers as text. Import AP+ on-hand quantities separately.</p>
+          <p className="inv-muted">Use the first sheet of an .xlsx file. Use one row per product with Part Number, Product Name, Description, Single Unit Barcode, Packaged Unit Barcode and Pieces per Package. Both codes must be distinct. Older sheets need both a single and a package row per part. Format barcodes and part numbers as text. AP+ stock-only sheets update existing parts.</p>
           <form onSubmit={importFile}>
             <label>Excel file<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required/></label>
             <button className="inv-primary" type="submit" disabled={busy}>Import</button>
@@ -531,22 +537,26 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
             <h3>{addingProduct ? "Add product" : "Update part"}</h3>
             <p className="inv-muted">
               {addingProduct
-                ? "Use the same part number for single tires and bundles. Each barcode needs its own entry."
-                : `Editing ${selectedPart}. Save to update product name, description and expected quantity.`}
+                ? "Scan both side barcodes. A single adds one piece. A package adds the number of pieces entered below."
+                : `Editing ${selectedPart}. Scan or type a replacement barcode. Changes apply to future scans only.`}
             </p>
           </header>
           <div className="inv-explorer__detail-body">
             <form className="inv-product-form" onSubmit={saveProduct}>
               {addingProduct && <>
-                <label>Barcode
-                  <input name="barcode" autoFocus required maxLength={80} autoComplete="off"
-                    onKeyDown={event => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        event.currentTarget.form?.querySelector<HTMLInputElement>('[name="product_name"]')?.focus();
-                      }
-                    }}/>
-                </label>
+                {(["single_barcode", "package_barcode"] as const).map(key => (
+                  <label key={key}>{key === "single_barcode" ? "Single-unit barcode" : "Packaged-unit barcode"}
+                    <input name={key} autoFocus={key === "single_barcode"} required autoComplete="off"
+                      pattern=".*\S.*" placeholder="Scan or type the barcode"
+                      onKeyDown={event => {
+                        if (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey)) {
+                          event.preventDefault();
+                          const next = key === "single_barcode" ? "package_barcode" : "product_name";
+                          event.currentTarget.form?.querySelector<HTMLInputElement>(`[name="${next}"]`)?.focus();
+                        }
+                      }} />
+                  </label>
+                ))}
               </>}
               <label>Product name
                 <input name="product_name" value={draftName} onChange={event => setDraftName(event.target.value)} required maxLength={160}/>
@@ -558,11 +568,12 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                 <input value={draftPart} onChange={event => setDraftPart(event.target.value)} required maxLength={64} readOnly={!addingProduct}/>
               </label>
               {addingProduct ? (
-                <label>Pieces
-                  <input name="pieces" type="number" min={1} max={10000000} step={1} defaultValue={1} inputMode="numeric" required/>
-                  <small>Enter 1 for a single tire or the number of tires in a bundle.</small>
+                <label>Pieces per package
+                  <input name="pieces" type="number" min={2} max={10000000} step={1} inputMode="numeric" required/>
+                  <small>Enter the number of pieces in one box or bundle.</small>
                 </label>
               ) : <>
+                <BarcodeFields rows={codes} change={setCodes} />
                 <label>
                   Expected quantity
                   <input value={draftExpected} onChange={event => setDraftExpected(event.target.value)} inputMode="numeric"/>
@@ -655,6 +666,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                       <th>Part</th>
                       <th>Description</th>
                       <th>Product name</th>
+                      <BarcodeHeaders />
                       <th>Expected</th>
                     </tr>
                   </thead>
@@ -678,13 +690,14 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                           <td><strong>{product.part_number}</strong></td>
                           <td>{product.description || "—"}</td>
                           <td>{product.product_name || "—"}</td>
+                          <BarcodeCells product={product} />
                           <td>{product.expected_qty ?? 0}</td>
                         </tr>
                       );
                     })}
                     {pickerProducts.length === 0 && (
                       <tr>
-                        <td colSpan={5}>{catalog.length ? "No products match these filters." : "No products in the catalog yet. Import an AP+ report first."}</td>
+                        <td colSpan={7}>{catalog.length ? "No products match these filters." : "No products in the catalog yet. Import an AP+ report first."}</td>
                       </tr>
                     )}
                   </tbody>
@@ -706,7 +719,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         </div>
         <p className="inv-muted">Includes all list statuses in the selected folders. Expected and counted quantities are added across lists, including repeated counts. Select a part to see each list.</p>
         <DataExplorer rows={master} columns={masterColumns} rowId={row => row.part_number}
-          searchPlaceholder="Filter by part, name or description" searchText={row => [row.part_number, row.product_name, row.description].join(" ")}
+          searchPlaceholder="Filter by part, name, description or barcode" searchText={row => [row.part_number, row.product_name, row.description, ...row.barcodes.map(b => b.barcode)].join(" ")}
           selectedId={selectedPartTotal} onSelect={row => setSelectedPartTotal(row.part_number)}
           detailTitle={row => row.part_number} detailTabs={[{ id: "sources", label: "Source lists", render: row => <SourceLists row={row} /> }]}
           emptyMessage="No parts in this selection." />
@@ -752,11 +765,12 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                     </form>
                   )}
                   <div className="inv-table-wrap"><table>
-                    <thead><tr><th>Part</th><th>Description</th><th>Counted</th><th>Expected</th><th>Lock</th></tr></thead>
+                    <thead><tr><th>Part</th><th>Description</th><BarcodeHeaders /><th>Counted</th><th>Expected</th><th>Lock</th></tr></thead>
                     <tbody>{(detail.items || []).map(item => (
                       <tr key={item.part_number}>
                         <td>{item.part_number}</td>
                         <td>{item.description}</td>
+                        <BarcodeCells product={item} />
                         <td>{item.counted ? item.actual_qty : "Not counted"}
                           <AdminScanHistory scans={item.scans} part={item.part_number} locked={item.locked}
                             approved={detail.status === "approved"} busy={busy} onRemove={scan => removeScan(detail.id, scan)} />

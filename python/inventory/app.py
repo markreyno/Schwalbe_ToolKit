@@ -49,23 +49,30 @@ class UserPatch(BaseModel):
 
 class ProductLabelIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    barcode: str
+    single_barcode: str
+    package_barcode: str
     product_name: str
     description: str
     part_number: str
-    pieces: int = Field(strict=True, ge=1, le=10_000_000)
+    pieces: int = Field(strict=True, ge=2, le=10_000_000)
 
 
-class ProductIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    part_number: str
-    description: str = ""
+class ProductIn(ProductLabelIn):
     product_family: str = ""
     product_type: str = ""
     expected_qty: int = 0
 
 
+class BarcodeChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    original: Optional[str] = None
+    original_pieces: Optional[int] = None
+    barcode: str
+    pieces: int = Field(strict=True, ge=1, le=10_000_000)
+
+
 class ProductPatch(BaseModel):
+    barcode_changes: list[BarcodeChange] = Field(default_factory=list)
     product_name: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
     part_number: str
@@ -422,8 +429,8 @@ def create_app(settings, engine=None, *, standalone=False):
     @app.post("/api/products/labels", status_code=201)
     def add_label(body: ProductLabelIn, admin: User = Depends(admin_user), db=Depends(get_db)):
         part = service.clean_part(body.part_number)
-        service.save_label(
-            db, admin, service.clean_barcode(body.barcode),
+        service.save_barcode_pair(
+            db, admin, body.single_barcode, body.package_barcode,
             service.clean_text(body.product_name, "a product name", 160, required=True),
             service.clean_text(body.description, "a description", 400, required=True),
             part, body.pieces, create_only=True,
@@ -433,7 +440,10 @@ def create_app(settings, engine=None, *, standalone=False):
     @app.post("/api/products")
     def post_product(body: ProductIn, admin: User = Depends(admin_user), db=Depends(get_db)):
         payload, _created = service.save_product(db, admin, body.part_number, body.description, body.product_family, body.product_type, body.expected_qty, True)
-        return payload
+        service.save_barcode_pair(db, admin, body.single_barcode, body.package_barcode,
+                                  service.clean_text(body.product_name, "a product name", 160, required=True),
+                                  body.description, service.clean_part(body.part_number), body.pieces)
+        return service.product_payload(service.find_product(db, body.part_number), True)
 
     @app.patch("/api/products")
     def patch_product(body: ProductPatch, admin: User = Depends(admin_user), db=Depends(get_db)):
@@ -448,6 +458,8 @@ def create_app(settings, engine=None, *, standalone=False):
             current.expected_qty if body.expected_qty is None else body.expected_qty,
             False, product_name=body.product_name,
         )
+        if body.barcode_changes:
+            return service.update_barcodes(db, admin, current, body.barcode_changes)
         return payload
 
     @app.get("/api/products/scan")

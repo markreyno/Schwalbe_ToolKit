@@ -71,6 +71,7 @@ export function PalletCountForm({ save, cancel, mobile = false }: {
             visibleLabels: packaging === 'boxes' ? packages : Number(text('visible' + id)) };
         })
       };
+      if (sample.rows.some(row => !row.barcode)) throw new Error('Scan a barcode for every product.');
       validateSample(sample);
       if ([...files.values()].reduce((n, file) => n + file.size, 0) > photoLimit)
         throw new Error('Choose photos totaling 40 MB or less.');
@@ -110,7 +111,13 @@ export function PalletCountForm({ save, cancel, mobile = false }: {
       {ids.map((id, i) => <fieldset key={id} hidden={!mixed && i > 0} disabled={!mixed && i > 0} className="pv-sku">
         <legend>SKU {i + 1}</legend>
         <label>Part number<input name={'part' + id} maxLength={64} required /></label>
-        <label>Barcode (optional)<input name={'barcode' + id} maxLength={80} /></label>
+        <label>Barcode<input name={'barcode' + id} autoComplete="off" required pattern=".*\S.*"
+          placeholder="Scan or enter the side barcode" onKeyDown={event => {
+            if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) {
+              event.preventDefault();
+              event.currentTarget.form?.querySelector<HTMLInputElement>(`[name="packages${id}"]`)?.focus();
+            }
+          }} /></label>
         <div className="pv-pair">
           {(['packages', 'pieces'] as const).map(key => <label key={key}>
             {key === 'packages' ? (packaging === 'boxes' ? 'Boxes' : 'Bundles') : (packaging === 'boxes' ? 'Pieces per box' : 'Pieces per bundle')}

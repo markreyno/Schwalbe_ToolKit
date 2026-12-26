@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { request, uuid } from './api';
+import { barcodeColumns } from '../../../../shared/ProductBarcodes';
 import { ScanHistory } from './ScanHistory';
 import { DataExplorer, type ExplorerColumn } from './DataExplorer';
 import { AREAS, formatWhen, type AreaCode, type CountItem, type CountList, type Session } from './types';
@@ -16,8 +17,8 @@ const columns: ExplorerColumn<CountItem>[] = [
   { id: 'name', label: 'Product name', sortValue: row => row.product_name || '',
     render: row => row.product_name || '—' },
   { id: 'description', label: 'Description', sortValue: row => row.description,
-    render: row => <>{row.description}{row.barcodes?.map(label =>
-      <div key={label.barcode}>{label.barcode} · {label.pieces} pcs</div>)}</> },
+    render: row => row.description },
+  ...barcodeColumns<CountItem>(),
   { id: 'expected', label: 'Expected', sortValue: row => row.expected_qty ?? 0,
     render: row => row.expected_qty ?? '—' },
   { id: 'counted', label: 'Counted', sortValue: row => row.actual_qty ?? 0,

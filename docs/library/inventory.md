@@ -17,21 +17,25 @@ Administrators can import an AP+ Excel report, edit product records, and build c
 
 ### Add a product manually
 
-Choose **Products → Add product**. Scan or type the barcode, then enter Product name, Description, Part number and Pieces. Pieces defaults to 1. For a bundle use the number of tires inside. Add another barcode with the same part number for a different pack size. This preserves the AP+ quantity.
+Choose **Products → Add product**. Scan or type the single-unit and packaged-unit barcodes. Enter the product name, description, part number and pieces per package. A single always adds one piece. A box or bundle must contain at least two pieces.
+
+### Update barcodes
+
+Select a product in **Products**. Under **Update part**, scan or type the single-unit and packaged-unit codes and check the pieces per package. Choose **Save changes**. New scans use the updated codes and pack sizes. Saved scan history keeps its original quantities. A code registered to another product cannot be reassigned here.
 
 ### Import Zebra product labels
 
-In **Products → Import products**, select an Excel .xlsx file. Use one row per side barcode. Format Barcode and Part Number as text to keep leading zeros and suffixes.
+In **Products → Import products**, select an Excel .xlsx file. Format barcodes and part numbers as text to preserve leading zeros. Use one row per part with two distinct codes. Example with sample codes below.
 
-| Barcode | Product Name | Description | Part Number | Pieces |
-| --- | --- | --- | --- | --- |
-| 4026495895682 | MARATHON E-PLUS | HS498, B/B+RT, Perf, Smart, DualGuard, TwinSkin, ADD, 50-622, 28x2.00 | 11159055.01 | 10 |
+| Part Number | Product Name | Description | Single Unit Barcode | Packaged Unit Barcode | Pieces per Package |
+| --- | --- | --- | --- | --- | --- |
+| DEMO-001 | MARATHON E-PLUS | HS498 50-622 | DEMO-001-S | DEMO-001-B | 10 |
 
-Add a second row using the barcode from the single tire, the same part number and **1** piece. Pieces is the number added per scan. Import AP+ on-hand quantities separately.
+Older files with Barcode, Product Name, Description, Part Number and Pieces are supported when the same part has both a single row (1 piece) and a package row (2 or more). Incomplete products are skipped.
 
 ### Import from AP+
 
-Use the first sheet of an `.xlsx` file. The first row is the header. A part-number column is required. These names are recognized:
+Use the first sheet of an `.xlsx` file. The first row is the header. Stock-only imports require a part number and on-hand quantity. They update existing parts only. Add new products with both barcodes before updating their stock. These names are recognized:
 
 - Part number: Part Number, Item Number, SKU, PN
 - Description: Description, Item Description

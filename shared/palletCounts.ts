@@ -36,6 +36,7 @@ export function validateSample(sample: CountSample) {
       (sample.layout === 'mixed' ? sample.rows.length < 2 : sample.rows.length !== 1))
     throw new Error('Enter one SKU for a single pallet or 2–100 different SKUs for a mixed pallet.');
   const parts = new Set<string>();
+  const barcodes = new Set<string>();
   for (const row of sample.rows) {
     if (typeof row.part !== 'string' || !row.part.trim() || row.part.length > 64 ||
         typeof row.barcode !== 'string' || row.barcode.length > 80 || typeof row.labelPhoto !== 'boolean')
@@ -43,6 +44,11 @@ export function validateSample(sample: CountSample) {
     const part = row.part.trim().toUpperCase();
     if (parts.has(part)) throw new Error('Combine duplicate part numbers into one SKU row.');
     parts.add(part);
+    // Older offline samples may predate the required barcode field.
+    if (row.barcode.trim()) {
+      if (barcodes.has(row.barcode.trim())) throw new Error('Each SKU needs a different barcode.');
+      barcodes.add(row.barcode.trim());
+    }
     if (![row.packages, row.pieces].every(n => Number.isInteger(n) && n > 0 && n <= 1000000))
       throw new Error('Packages and pieces must be positive whole numbers.');
     if (!Number.isInteger(row.visibleLabels) || row.visibleLabels < 0 || row.visibleLabels > row.packages ||

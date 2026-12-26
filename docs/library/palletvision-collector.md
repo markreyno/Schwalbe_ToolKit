@@ -20,7 +20,7 @@ Collect training examples for inventory counting or pallet dimensions. Only dime
 1. On the desktop or paired phone, choose **Inventory counting**. Take or choose one clear photo showing every package on the pallet. Use JPEG or PNG and keep all photos together under 40 MB.
 2. Choose **Boxes** or **Bundles**, then **Single SKU** or **Mixed SKUs**. Use pallets with just one package type. Loose tires stay in the scanner workflow.
 3. Enter one row per distinct part number. Record the verified number of packages and pieces per package. For mixed pallets, use **Add SKU** for additional parts.
-4. Box labels must face the camera. For bundles, record how many labels are visible in the full photo, including zero. Add a barcode and a close-up of each SKU label when available.
+4. Box labels must face the camera. For bundles, record how many labels are visible in the full photo, including zero. Scan or enter the side barcode for every SKU. A label close-up is optional. These training records do not register barcodes in the live inventory catalog.
 5. Check the totals, mark the verification box and save. On the desktop expand the sample in **Collected pallets** to check the breakdown. **Open** shows the photos and metadata.json.
 
 ## Dimension videos on the phone

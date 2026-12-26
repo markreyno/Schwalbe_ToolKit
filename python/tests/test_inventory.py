@@ -102,7 +102,8 @@ class InventoryApiTests(unittest.TestCase):
 
     def add_product(self, part, description="Road tire", family="Tires", product_type="Passenger", qty=10):
         response = self.client.post("/api/products", headers=self.auth(self.admin), json={
-            "part_number": part, "description": description, "product_family": family, "product_type": product_type, "expected_qty": qty,
+            "single_barcode": "TEST-S-" + part, "package_barcode": "TEST-P-" + part, "pieces": 10,
+            "product_name": "Sample", "part_number": part, "description": description, "product_family": family, "product_type": product_type, "expected_qty": qty,
         })
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
@@ -180,7 +181,7 @@ class InventoryApiTests(unittest.TestCase):
     def test_employee_bay_scans(self):
         self.add_product("A")
         self.add_product("B")
-        label = dict(barcode="00010", product_name="Marathon", description="HS498", part_number="A", pieces=10)
+        label = dict(single_barcode="00001", package_barcode="00010", product_name="Marathon", description="HS498", part_number="A", pieces=10)
         self.assertEqual(self.client.post("/api/products/labels", headers=self.auth(self.admin), json=label).status_code, 201)
         opened = self.open_list(["A", "B"])
         url = "/api/count-lists/" + opened["id"]
@@ -203,7 +204,7 @@ class InventoryApiTests(unittest.TestCase):
         item = self.client.get(url, headers=headers).json()["items"][0]
         self.assertEqual(item["actual_qty"], 12)
         self.assertEqual(item["product_name"], "Marathon")
-        self.assertEqual(item["barcodes"][0]["pieces"], 10)
+        self.assertEqual(next(b["pieces"] for b in item["barcodes"] if b["barcode"] == "00010"), 10)
         self.assertNotIn("expected_qty", item)
 
     def test_automatic_bay_switch(self):
@@ -404,7 +405,7 @@ class InventoryApiTests(unittest.TestCase):
         self.assertEqual(item()["actual_qty"], 1)
 
     def test_individual_scan_edits(self):
-        label = dict(barcode="PACK10", product_name="Marathon", description="HS498", part_number="A", pieces=10)
+        label = dict(single_barcode="SINGLE", package_barcode="PACK10", product_name="Marathon", description="HS498", part_number="A", pieces=10)
         self.client.post("/api/products/labels", headers=self.auth(self.admin), json=label).raise_for_status()
         url = "/api/count-lists/" + self.open_list(["A"])["id"]
         headers = self.auth(self.employee())
@@ -453,17 +454,19 @@ class InventoryApiTests(unittest.TestCase):
     def test_manual_product_labels(self):
         url = "/api/products/labels"
         headers = self.auth(self.admin)
-        data = dict(barcode="00010", product_name="Marathon E-Plus", description="HS498",
+        data = dict(single_barcode="00001", package_barcode="00010", product_name="Marathon E-Plus", description="HS498",
                     part_number="11159055.01", pieces=10)
         first = self.client.post(url, headers=headers, json=data)
         self.assertEqual(first.status_code, 201, first.text)
-        self.assertEqual(first.json()["barcodes"], [dict((k, v) for k, v in data.items() if k != "description")])
+        self.assertEqual([(b["barcode"], b["pieces"]) for b in first.json()["barcodes"]], [("00001", 1), ("00010", 10)])
         self.assertEqual(self.client.post(url, headers=headers, json=data).status_code, 409)
-        self.add_product(data["part_number"], qty=37)
-        data.update(barcode="00001", pieces=1)
-        second = self.client.post(url, headers=headers, json=data).json()
-        self.assertEqual(second["expected_qty"], 37)
-        self.assertEqual([b["pieces"] for b in second["barcodes"]], [1, 10])
+        self.client.patch("/api/products", headers=headers, json={"part_number": data["part_number"], "expected_qty": 37}).raise_for_status()
+        for key in ["single_barcode", "package_barcode"]:
+            self.assertEqual(self.client.post(url, headers=headers, json=dict(data, **{key: " "})).status_code, 422)
+        self.assertEqual(self.client.post(url, headers=headers, json=dict(data, package_barcode="00001")).status_code, 422)
+        conflict = dict(data, part_number="NEW", single_barcode="UNUSED")
+        self.assertEqual(self.client.post(url, headers=headers, json=conflict).status_code, 409)
+        self.assertEqual(self.client.get("/api/products/scan?barcode=UNUSED", headers=headers).status_code, 404)
         renamed = self.client.patch("/api/products", headers=headers, json={
             "part_number": data["part_number"], "product_name": "New name",
         }).json()
@@ -477,7 +480,9 @@ class InventoryApiTests(unittest.TestCase):
     def test_bundle_and_single_labels(self):
         headers = self.auth(self.admin)
         part = "11159055.01"
-        self.add_product(part, qty=87)
+        self.client.post("/api/products", headers=headers, json=dict(
+            part_number=part, description="HS498", product_name="Original", single_barcode="000TEST",
+            package_barcode="4026495895682", pieces=10, expected_qty=87)).raise_for_status()
         def upload():
             data = workbook_bytes(["Barcode", "Product Name", "Description", "Part Number", "Pieces"],
                                   [[code, "MARATHON E-PLUS", "HS498 50-622 28x2.00", sku, qty]
@@ -488,7 +493,7 @@ class InventoryApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             return response.json()
         result = upload()
-        self.assertEqual((result["created"], result["skipped"]), (2, 3))
+        self.assertEqual((result["updated"] + result["unchanged"], result["skipped"]), (2, 3))
         self.assertEqual(upload()["unchanged"], 2)
         for code, pieces in [("4026495895682", 10), ("000TEST", 1)]:
             label = self.client.get("/api/products/scan", params={"barcode": code}, headers=headers).json()
@@ -499,14 +504,72 @@ class InventoryApiTests(unittest.TestCase):
         self.assertEqual(len(products[0]["barcodes"]), 2)
         self.assertEqual(self.client.get("/api/products/scan?barcode=BAD", headers=headers).status_code, 404)
 
+    def test_update_product_barcodes(self):
+        admin = self.auth(self.admin)
+        employee = self.auth(self.employee())
+        self.add_product("ABC", qty=37)
+        self.add_product("XYZ")
+        path = "/api/count-lists/" + self.open_list(["ABC"])["id"]
+        def scan(i, code):
+            return self.client.post(path + "/scan", headers=employee, json=dict(
+                area="WH1_BS", bay="1", code=code, mode="auto", idempotency_key=f"change-label-{i}"))
+        scan(1, "1").raise_for_status()
+        scan(2, "TEST-P-ABC").raise_for_status()
+        changes = [dict(original="TEST-S-ABC", original_pieces=1, barcode="000001", pieces=1),
+                   dict(original="TEST-P-ABC", original_pieces=10, barcode="000008", pieces=8)]
+        body = dict(part_number="ABC", barcode_changes=changes)
+        def patch(**kwargs):
+            return self.client.patch("/api/products", headers=admin, json={**body, **kwargs})
+        self.assertEqual(self.client.patch("/api/products", headers=employee, json=body).status_code, 403)
+        self.assertEqual(patch(expected_qty=55, barcode_changes=[changes[0], dict(changes[1], barcode="TEST-P-XYZ")]).status_code, 409)
+        saved = patch()
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["expected_qty"], 37)
+        self.assertEqual(patch().status_code, 409)
+        self.assertEqual(scan(3, "TEST-P-ABC").status_code, 422)
+        scan(4, "000008").raise_for_status()
+        scan(5, "000001").raise_for_status()
+        row = self.client.get(path, headers=employee).json()["items"][0]
+        self.assertEqual(row["actual_qty"], 19)
+        self.assertEqual(row["scans"][0]["pieces"], 10)
+        added = patch(barcode_changes=[dict(barcode="NEW-PACK", pieces=5)])
+        self.assertEqual(len(added.json()["barcodes"]), 3)
+
+    def test_required_barcode_columns(self):
+        headers = self.auth(self.admin)
+        def upload(cols, rows):
+            return self.client.post("/api/products/import", headers=headers,
+                                    files={"file": ("products.xlsx", workbook_bytes(cols, rows))})
+        columns = ["Part Number", "Product Name", "Description", "Single Unit Barcode",
+                   "Packaged Unit Barcode", "Pieces per Package"]
+        rows = [["A", "Tire", "Test", "0001A", "0010A", 10],
+                ["B", "Tire", "Test", "0001B", "", 10],
+                ["C", "Tire", "Test", "", "0010C", 10],
+                ["D", "Tire", "Test", "same", "same", 10],
+                ["E", "Tire", "Test", "0001E", "0010E", 1]]
+        result = upload(columns, rows).json()
+        self.assertEqual((result["created"], result["skipped"]), (1, 4))
+        self.assertEqual(upload(columns, rows[:1]).json()["unchanged"], 1)
+        self.assertEqual(upload(columns[:-1], rows[:1]).status_code, 400)
+        self.assertEqual(upload(["Barcode", "Product Name", "Part Number", "Pieces"],
+                                [["B1", "Tire", "B", 1]]).json()["skipped"], 1)
+        stock = upload(["Part Number", "Qty"], [["A", 53], ["B", 32]]).json()
+        self.assertEqual((stock["updated"], stock["skipped"]), (1, 1))
+        products = self.client.get("/api/products", headers=headers).json()["items"]
+        self.assertEqual(len(products), 1)
+        self.assertEqual(products[0]["expected_qty"], 53)
+        self.assertEqual([(b["barcode"], b["pieces"]) for b in products[0]["barcodes"]], [("0001A", 1), ("0010A", 10)])
+
     def test_import_and_filtered_count_list(self):
+        self.add_product("1111")
+        self.add_product("2222")
         content = workbook_bytes(
             ["Item Number", "Item Description", "Product Family", "Product Type", "Quantity On Hand"],
             [["1111", "Front tire", "Tires", "Passenger", 8], ["2222", "Tube", "Tubes", "Race", 2], ["1111", "Duplicate", "Tires", "Passenger", 9], ["", "Blank", "Tires", "Passenger", 1]],
         )
         imported = self.client.post("/api/products/import", headers=self.auth(self.admin), files={"file": ("ap-plus.xlsx", content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
         self.assertEqual(imported.status_code, 200, imported.text)
-        self.assertEqual(imported.json()["created"], 2)
+        self.assertEqual(imported.json()["updated"], 2)
         self.assertEqual(imported.json()["skipped"], 2)
         updated = self.client.patch("/api/products", headers=self.auth(self.admin), json={"part_number": "2222", "expected_qty": 4, "description": "Butyl tube"})
         self.assertEqual(updated.json()["expected_qty"], 4)
