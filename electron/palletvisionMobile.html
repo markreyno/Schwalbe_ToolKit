@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PalletVision Data Collector</title>
+<link rel="stylesheet" href="/palletCount.css">
 <style>
+:root { --brand-blue: #d4ebf8; --brand-ink: #080a0b; --border-default: #dfe6ef; }
 * { box-sizing: border-box; }
 body { font: 14px "Segoe UI", system-ui, sans-serif; background: #f5f8fa; color: #202936; margin: 0; -webkit-font-smoothing: antialiased; }
 p, h1, h2 { margin: 0; }
@@ -48,6 +50,7 @@ textarea { min-height: 80px; resize: vertical; }
 #upload-progress-track { height: 8px; background: #e7eaf0; border-radius: 4px; overflow: hidden; margin: 12px 0; }
 #upload-progress-fill { height: 100%; width: 0%; background: #0d7aa3; transition: width 0.15s ease; }
 #upload-progress-label { font-size: 11px; color: #7b8694; }
+.pv-video-heading { margin-top: 24px; }
 #selected-video { font-size: 12px; color: #7b8694; margin-bottom: 12px; overflow-wrap: anywhere; }
 footer { font-size: 8px; letter-spacing: 1.3px; color: #9aa4b1; border-top: 1px solid #e3e8ef; padding: 18px 0; margin-top: 28px; }
 [hidden] { display: none !important; }
@@ -63,11 +66,13 @@ footer { font-size: 8px; letter-spacing: 1.3px; color: #9aa4b1; border-top: 1px 
 <main>
 <p class="eyebrow">DATA COLLECTION</p>
 <h1>PalletVision Data Collector</h1>
-<p class="subtitle">Choose a pallet video from your library, enter measured dimensions, and upload for training data.</p>
+<p class="subtitle">Collect inventory photos and verified counts or upload a video with measured dimensions.</p>
 <p id="message" role="status"></p>
 
 <section id="home">
 <h2>New Pallet</h2>
+<button id="count-start" type="button">Inventory counting</button>
+<h2 class="pv-video-heading">Pallet dimensions</h2>
 <label class="pick">Choose video<input type="file" id="video-file-input" accept="video/*" hidden></label>
 <div id="upload-active" hidden>
 <p id="upload-progress-label">Uploading…</p>
@@ -79,6 +84,7 @@ footer { font-size: 8px; letter-spacing: 1.3px; color: #9aa4b1; border-top: 1px 
 <div id="pallets"></div>
 </section>
 
+<section id="count-form" hidden></section>
 <section id="measure" hidden>
 <h2>Pallet Measurements</h2>
 <p id="selected-video"></p>
@@ -95,6 +101,7 @@ footer { font-size: 8px; letter-spacing: 1.3px; color: #9aa4b1; border-top: 1px 
 <footer>MADE FOR A SMOOTHER WORKDAY</footer>
 </main>
 <script src="palletvisionMobile.js"></script>
+<script src="/palletCount.js"></script>
 <script src="/phoneHubNav.js"></script>
 <script>
 if (window.phoneHubNavSetBeforeLeave) {

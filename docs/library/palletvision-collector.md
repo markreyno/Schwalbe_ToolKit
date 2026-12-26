@@ -1,6 +1,6 @@
 # PalletVision Data Collector
 
-Collect **training data**: pallet videos plus **measured** height, width, and length. The desktop extracts frames with bundled FFmpeg.
+Collect training examples for inventory counting or pallet dimensions. Only dimension videos go through frame extraction. Inventory samples stay separate from live count lists.
 
 ## Ports and security
 
@@ -15,7 +15,15 @@ Collect **training data**: pallet videos plus **measured** height, width, and le
 3. Scan the QR or copy the pairing link to the phone.
 4. Review the pallet table; use **Open** for folders and **Edit** for metadata fixes.
 
-## Phone usage
+## Inventory counting
+
+1. On the desktop or paired phone, choose **Inventory counting**. Take or choose one clear photo showing every package on the pallet. Use JPEG or PNG and keep all photos together under 40 MB.
+2. Choose **Boxes** or **Bundles**, then **Single SKU** or **Mixed SKUs**. Use pallets with just one package type. Loose tires stay in the scanner workflow.
+3. Enter one row per distinct part number. Record the verified number of packages and pieces per package. For mixed pallets, use **Add SKU** for additional parts.
+4. Box labels must face the camera. For bundles, record how many labels are visible in the full photo, including zero. Add a barcode and a close-up of each SKU label when available.
+5. Check the totals, mark the verification box and save. On the desktop expand the sample in **Collected pallets** to check the breakdown. **Open** shows the photos and metadata.json.
+
+## Dimension videos on the phone
 
 1. Open the pairing link on your phone.
 2. Tap **Choose video** and pick an existing clip from your gallery or files (no in-page camera recording).
@@ -25,7 +33,7 @@ Collect **training data**: pallet videos plus **measured** height, width, and le
 ## Offline queue
 
 - The phone client queues captures in **IndexedDB** when offline.
-- Uploads retry with backoff when connectivity returns.
+- After reconnecting, choose **Retry** for failed uploads. Keep the page open until the desktop confirms receipt.
 - Do not clear site data if you have queued captures.
 
 ## Upload lock / busy state

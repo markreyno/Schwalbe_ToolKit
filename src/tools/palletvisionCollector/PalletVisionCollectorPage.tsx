@@ -1,3 +1,4 @@
+import { PalletCountForm } from '../../../shared/PalletCountForm';
 import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { ArrowLeft, Video, FolderOpen, Edit2, X } from 'lucide-react';
@@ -19,6 +20,8 @@ export function PalletVisionCollectorPage() {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<{ heightInches: string; widthInches: string; lengthInches: string; device: string; notes: string; annotationsReviewed: boolean }>({ heightInches: '', widthInches: '', lengthInches: '', device: '', notes: '', annotationsReviewed: false });
+  const [counting, setCounting] = useState(false);
+  const [savedCount, setSavedCount] = useState('');
   const [importing, setImporting] = useState(false);
   const [importForm, setImportForm] = useState<{ heightInches: string; widthInches: string; lengthInches: string; notes: string; referenceId: string; videoPath: string }>({ heightInches: '', widthInches: '40', lengthInches: '48', notes: '', referenceId: '', videoPath: '' });
 
@@ -123,7 +126,7 @@ export function PalletVisionCollectorPage() {
       <div>
         <p className="eyebrow">DATA COLLECTION</p>
         <h1>PalletVision Data Collector</h1>
-        <p className="subtitle">Collect pallet training data with video and measured dimensions.</p>
+        <p className="subtitle">Collect inventory photos and verified counts or record videos with measured dimensions.</p>
       </div>
       <Video size={34}/>
     </header>
@@ -134,6 +137,8 @@ export function PalletVisionCollectorPage() {
           <h2>Desktop storage</h2>
           <p>{state?.root || 'Choose a folder to store pallet data.'}</p>
           <div className="panel-actions-row">
+            <button type="button" className="btn-primary" disabled={busy || counting || !state?.root}
+              onClick={() => { setSavedCount(''); setCounting(true); }}>Inventory counting</button>
             <button type="button" disabled={busy} onClick={() => void action('choose')}><FolderOpen size={16}/> Choose folder</button>
             <button type="button" className="btn-primary" disabled={busy || !state?.root} onClick={() => void startImport()}><Video size={16}/> Import video file</button>
           </div>
@@ -155,20 +160,36 @@ export function PalletVisionCollectorPage() {
             </ul>
           </div> : null}
         </section>
+        {counting && <section className="freight-panel panel-emphasis">
+          <PalletCountForm cancel={() => setCounting(false)} save={async (sample, photos) => {
+            const next = await window.toolkit.palletvision('inventory', { sample, photos });
+            setState(next);
+            setCounting(false);
+            setSavedCount('Inventory training sample saved.');
+          }} />
+        </section>}
+        {savedCount && <p role="status">{savedCount}</p>}
         <CollapsibleSection storageKey="schwalbe-collapse-palletvision-collected" title="Collected pallets">
           {!state?.pallets.length ? <p>No pallets collected yet.</p> : <table className="tool-data-table">
             <thead>
-              <tr><th>ID</th><th>Dimensions</th><th>Status</th><th>Frames</th><th></th></tr>
+              <tr><th>ID</th><th>Training data</th><th>Status</th><th>Frames / photos</th><th></th></tr>
             </thead>
             <tbody>
               {state.pallets.map(p => <tr key={p.id}>
                 <td>{p.id}</td>
-                <td>{p.heightInches}"H × {p.widthInches}"W × {p.lengthInches}"L</td>
+                <td>{p.inventory ? <details>
+                  <summary>{p.inventory.layout === 'single' ? 'Single SKU' : 'Mixed SKUs'} · {p.inventory.totals.packages} {p.inventory.packaging} · {p.inventory.totals.pieces} pcs</summary>
+                  {p.inventory.skus.map(sku => <p key={sku.part_number}>
+                    <strong>{sku.part_number}</strong> · {sku.packages} × {sku.pieces_per_package} = {sku.total_pieces} pcs
+                    <br />{sku.visible_labels} visible labels{sku.barcode && ' · ' + sku.barcode}
+                  </p>)}
+                  {p.referenceId && <p>{p.referenceId}</p>}{p.notes && <p>{p.notes}</p>}
+                </details> : <>{p.heightInches}"H × {p.widthInches}"W × {p.lengthInches}"L</>}</td>
                 <td><span className={processingStatusClass(p.processingStatus)}>{p.processingStatus}</span></td>
-                <td>{p.framesExtracted}</td>
+                <td>{p.inventory ? 1 + p.inventory.skus.filter(sku => sku.label_photo).length : p.framesExtracted}</td>
                 <td className="row-actions">
                   <button type="button" className="btn-compact" onClick={() => void action('open', { id: p.id })}>Open</button>
-                  <button type="button" className="btn-compact btn-muted" onClick={() => startEdit(p)}><Edit2 size={12}/> Edit</button>
+                  {!p.inventory && <button type="button" className="btn-compact btn-muted" onClick={() => startEdit(p)}><Edit2 size={12}/> Edit</button>}
                 </td>
               </tr>)}
             </tbody>

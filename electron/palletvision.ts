@@ -27,6 +27,7 @@ export async function registerPalletVision(window: () => BrowserWindow | null, t
       const videoPath = result.canceled ? null : result.filePaths[0];
       return { ...service.status(), videoPath };
     }
+    else if (action === 'inventory') await service.importCount(data.sample, data.photos);
     else if (action === 'import') {
       await service.importVideo(data?.videoPath, {
         heightInches: data?.heightInches,

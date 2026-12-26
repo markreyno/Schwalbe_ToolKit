@@ -2,7 +2,11 @@
 
 The **PalletVision Data Collector** is a tool for collecting training data for the PalletVision model. Workers record videos of pallets from multiple angles using their phones and enter actual measured dimensions. The desktop application receives these videos, extracts representative frames, and stores everything in a structured format ready for annotation and model training.
 
-## Overview
+## Inventory counting
+
+The desktop and paired phone also collect labeled pallet photos for inventory training. See [the collector guide](library/palletvision-collector.md). Inventory folders use schema version 2 with mode `inventory`, one full photo, optional label photos keyed by SKU row, verified per-SKU package counts, visible labels, pieces per package and derived totals. There are no dimensions or video frames in these samples. Treat the photos as unannotated until individual objects have been marked. They never update a live count.
+
+## Dimension collection overview
 
 **PalletVision Data Collector** enables efficient collection of pallet training data:
 

@@ -1,0 +1,16 @@
+.pv-count { display: grid; gap: 12px; min-width: 0; }
+.pv-count fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 14px; }
+.pv-count [hidden] { display: none; }
+.pv-count fieldset.pv-sku { padding: 14px; border: 1px solid var(--border-default); border-radius: 12px; }
+.pv-count legend { font-weight: 700; padding: 0 6px; }
+.pv-count label { display: grid; min-width: 0; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; }
+.pv-count :is(select,input,textarea) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--border-default); border-radius: 8px; padding: 10px; background: Canvas; color: CanvasText; font-size: 16px; }
+.pv-count .pv-photo { display: grid; gap: 10px; min-width: 0; }
+.pv-count img { width: 100%; max-height: 250px; object-fit: contain; border-radius: 8px; }
+.pv-count .pv-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(125px,100%),1fr)); gap: 12px; align-items: end; }
+.pv-count output { background: var(--brand-blue); color: var(--brand-ink); border-radius: 10px; padding: 14px; font-weight: 700; }
+.pv-count .pv-verified { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.pv-count .pv-verified input { width: 20px; min-height: 20px; flex-shrink: 0; }
+.pv-count button { min-height: 44px; margin: 0; }
+.pv-count p { line-height: 1.5; margin: 0; }
+.pv-count [role=alert] { font-weight: 700; color: var(--danger, var(--brand-ink)); }

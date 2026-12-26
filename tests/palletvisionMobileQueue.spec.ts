@@ -3,6 +3,8 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+if (process.env.TOOLKIT_TEST_EDGE) test.use({ channel: 'msedge' });
+
 async function openPalletVisionMobile(browser: import('@playwright/test').Browser) {
   const profile = path.resolve('.cache/palletvision-queue-tests', randomUUID());
   const storage = path.join(profile, 'data');
@@ -177,4 +179,62 @@ test('palletvision mobile delete removes queued and uploading captures', async (
 
   await mobile.close();
   await app.close();
+});
+
+test('inventory photo samples store verified single and mixed SKUs without video processing', async ({ browser }) => {
+  const { app, page, mobile, storage, qrUrl } = await openPalletVisionMobile(browser);
+  const photo = 'electron/connectPwa/icon-192.png';
+  try {
+    await mobile.goto(qrUrl);
+    await expect(mobile.locator('#message')).toContainText('Connected');
+    await mobile.getByRole('button', { name: 'Inventory counting' }).click();
+    const form = mobile.locator('.pv-count');
+    await form.locator('[name=pallet]').setInputFiles(photo);
+    await form.getByLabel('Packaging').selectOption('bundles');
+    await form.getByLabel('Contents').selectOption('mixed');
+    for (const id of [1, 2]) {
+      await form.locator('[name=part' + id + ']').fill('001.01');
+      await form.locator('[name=packages' + id + ']').fill(String(id + 1));
+      await form.locator('[name=pieces' + id + ']').fill(String(id * 5));
+      await form.locator('[name=visible' + id + ']').fill('1');
+    }
+    await form.locator('[name=photo2]').setInputFiles(photo);
+    await form.getByRole('checkbox').check();
+    await form.getByRole('button', { name: 'Save & upload' }).click();
+    await expect(form.getByRole('alert')).toContainText('duplicate');
+    await form.locator('[name=part2]').fill('002.02');
+    await form.getByRole('checkbox').check();
+    await expect(form.locator('output')).toContainText('5 bundles · 40 pieces');
+    expect(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await mobile.route('**/api/pallets/inventory', route => route.abort(), { times: 1 });
+    await form.getByRole('button', { name: 'Save & upload' }).click();
+    await expect(mobile.locator('#queue')).toContainText('FAILED');
+    expect(await queueCount(mobile)).toBe(1);
+    await mobile.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(mobile.locator('#message')).toContainText('uploaded successfully');
+    expect(await queueCount(mobile)).toBe(0);
+    const folder = path.join(storage, 'pallet_0001');
+    const metadata = JSON.parse(await readFile(path.join(folder, 'metadata.json'), 'utf8'));
+    expect(metadata).toMatchObject({ mode: 'inventory', packaging: 'bundles', layout: 'mixed',
+      totals: { packages: 5, pieces: 40 }, processing_status: 'complete' });
+    expect(metadata.skus[1]).toMatchObject({ part_number: '002.02', visible_labels: 1, total_pieces: 30, label_photo: 'label-2.png' });
+    expect(await readFile(path.join(folder, metadata.image))).toEqual(await readFile(photo));
+    expect(await readFile(path.join(folder, 'label-2.png'))).toEqual(await readFile(photo));
+    expect(metadata).not.toHaveProperty('video_file');
+    await page.getByRole('button', { name: 'Inventory counting' }).click();
+    const desktop = page.locator('.pv-count');
+    await desktop.locator('[name=pallet]').setInputFiles(photo);
+    await desktop.locator('[name=part1]').fill('11159055.01');
+    await desktop.locator('[name=packages1]').fill('20');
+    await desktop.locator('[name=pieces1]').fill('10');
+    await desktop.getByRole('checkbox').check();
+    await desktop.getByRole('button', { name: 'Save pallet' }).click();
+    await expect(page.getByText('Inventory training sample saved.')).toBeVisible();
+    const single = JSON.parse(await readFile(path.join(storage, 'pallet_0002', 'metadata.json'), 'utf8'));
+    expect(single).toMatchObject({ layout: 'single', packaging: 'boxes', totals: { packages: 20, pieces: 200 } });
+    expect(single.skus[0].visible_labels).toBe(20);
+  } finally {
+    await mobile.close();
+    await app.close();
+  }
 });

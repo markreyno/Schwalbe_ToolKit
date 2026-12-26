@@ -201,6 +201,15 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
+async function queueInventory(sample, photos) {
+  const item = { captureId: sample.captureId, capturedAt: sample.capturedAt, sample, photos, status: 'queued' };
+  await persistQueueItem(item);
+  uploadQueue.push(item);
+  renderQueue();
+  message('Inventory pallet saved locally. Queued for upload.');
+  scheduleProcessQueue();
+}
+
 function renderQueue() {
   const q = el('queue');
   q.innerHTML = '';
@@ -224,7 +233,8 @@ function renderQueue() {
     actions.push('<button type="button" class="secondary queue-action danger" onclick="window.deleteCapture(\'' + idAttr + '\')">Delete</button>');
     div.innerHTML =
       '<div class="status status-' + escapeHtml(status) + '">' + escapeHtml(status.toUpperCase()) + progress + '</div>' +
-      '<div>Capture ' + escapeHtml(item.captureId) + ' · ' + item.heightInches + '"H × ' + item.widthInches + '"W × ' + item.lengthInches + '"L</div>' +
+      (item.sample ? '<div>Inventory · ' + escapeHtml(item.sample.packaging) + ' · ' + item.sample.rows.length + ' SKU(s)</div>' :
+      '<div>Capture ' + escapeHtml(item.captureId) + ' · ' + item.heightInches + '"H × ' + item.widthInches + '"W × ' + item.lengthInches + '"L</div>') +
       '<div class="item-actions">' + actions.join('') + '</div>';
     q.appendChild(div);
   });
@@ -329,21 +339,28 @@ el('save').onclick = async () => {
 function uploadCapture(item) {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
-    formData.append('captureId', item.captureId);
-    formData.append('heightInches', item.heightInches);
-    formData.append('widthInches', item.widthInches);
-    formData.append('lengthInches', item.lengthInches);
-    if (item.notes) formData.append('notes', item.notes);
-    if (item.referenceId) formData.append('referenceId', item.referenceId);
-    formData.append('capturedAt', item.capturedAt);
+    if (item.sample) {
+      formData.append('sample', JSON.stringify(item.sample));
+      for (const [name, bytes] of Object.entries(item.photos)) {
+        formData.append(name, new Blob([bytes]), name);
+      }
+    } else {
+      formData.append('captureId', item.captureId);
+      formData.append('heightInches', item.heightInches);
+      formData.append('widthInches', item.widthInches);
+      formData.append('lengthInches', item.lengthInches);
+      if (item.notes) formData.append('notes', item.notes);
+      if (item.referenceId) formData.append('referenceId', item.referenceId);
+      formData.append('capturedAt', item.capturedAt);
 
-    const videoExt = item.videoBlob.type === 'video/mp4' ? 'mp4' : 'webm';
-    formData.append('video', item.videoBlob, 'video.' + videoExt);
+      const videoExt = item.videoBlob.type === 'video/mp4' ? 'mp4' : 'webm';
+      formData.append('video', item.videoBlob, 'video.' + videoExt);
 
+    }
     const xhr = new XMLHttpRequest();
     activeUploadXhr = xhr;
     activeUploadCaptureId = item.captureId;
-    xhr.open('POST', '/api/pallets/upload');
+    xhr.open('POST', item.sample ? '/api/pallets/inventory' : '/api/pallets/upload');
     xhr.setRequestHeader('Authorization', 'Bearer ' + deviceToken);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && activeUploadXhr === xhr) {

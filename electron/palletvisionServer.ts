@@ -1,3 +1,5 @@
+import { countFiles, readCountUpload } from './palletCountUpload';
+import type { CountSample, InventoryRecord, SamplePhotos } from '../shared/palletCounts';
 import { recordActivity } from './overview';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -65,9 +67,10 @@ async function moveVideoFile(source: string, dest: string): Promise<void> {
 type Pallet = {
   id: string;
   captureId: string;
-  heightInches: number;
-  widthInches: number;
-  lengthInches: number;
+  inventory?: InventoryRecord;
+  heightInches?: number;
+  widthInches?: number;
+  lengthInches?: number;
   notes?: string;
   referenceId?: string;
   capturedAt: string;
@@ -298,10 +301,50 @@ export class PalletVisionServer {
     return path.join(this.stagingDir(), `${prefix}-${Date.now()}-${randomBytes(4).toString('hex')}.${ext}`);
   }
 
+  async importCount(sample: CountSample, photos: SamplePhotos) {
+    return this.withUploadLock('desktop_import', () => this.storeCount(sample, photos, 'desktop'));
+  }
+
+  private async storeCount(sample: CountSample, photos: SamplePhotos, deviceToken: string) {
+    const { inventory, files } = countFiles(sample, photos);
+    const existing = this.pallets.find(p => p.captureId === sample.captureId);
+    if (existing) {
+      if (!existing.inventory || existing.deviceToken !== deviceToken) throw new Error('Duplicate capture ID.');
+      return { palletId: existing.id, status: 'exists', processingStatus: 'complete' };
+    }
+    const id = `pallet_${String(this.pallets.length + 1).padStart(4, '0')}`;
+    const folder = path.join(this.root, id);
+    const pallet: Pallet = {
+      id, folder, inventory, deviceToken, captureId: sample.captureId, capturedAt: sample.capturedAt,
+      notes: sample.notes, referenceId: sample.referenceId, processingStatus: 'complete', framesExtracted: 0
+    };
+    const metadata = {
+      schema_version: 2, mode: 'inventory', pallet_id: id, capture_id: sample.captureId,
+      captured_at: sample.capturedAt, reference_id: sample.referenceId, notes: sample.notes,
+      annotations_reviewed: false, annotation_status: 'unlabeled', processing_status: 'complete',
+      device: deviceToken === 'desktop' ? 'Desktop' : 'Phone', ...inventory
+    };
+    await fs.mkdir(this.root, { recursive: true });
+    await fs.mkdir(folder);
+    try {
+      for (const [file, bytes] of files) await fs.writeFile(path.join(folder, file), bytes);
+      await fs.writeFile(path.join(folder, 'metadata.json'), JSON.stringify(metadata, null, 2));
+      this.pallets.unshift(pallet);
+      await this.persist();
+    } catch (error) {
+      this.pallets = this.pallets.filter(row => row !== pallet);
+      for (const file of [...files.keys(), 'metadata.json']) await fs.unlink(path.join(folder, file)).catch(() => {});
+      await fs.rmdir(folder).catch(() => {});
+      throw error;
+    }
+    return { palletId: id, status: 'uploaded', processingStatus: 'complete' };
+  }
+
   async updateMetadata(id: string, updates: { heightInches?: number; widthInches?: number; lengthInches?: number; device?: string; notes?: string; annotationsReviewed?: boolean }) {
     const pallet = this.pallets.find(p => p.id === id);
     if (!pallet) throw new Error('Pallet not found.');
     
+    if (pallet.inventory) throw new Error('Inventory photos do not have measured dimensions.');
     if (updates.heightInches !== undefined) {
       if (updates.heightInches <= 0) throw new Error('Height must be positive.');
       pallet.heightInches = updates.heightInches;
@@ -462,6 +505,14 @@ export class PalletVisionServer {
       return; 
     }
 
+    if (req.method === 'GET' && ['/palletCount.js', '/palletCount.css'].includes(url.pathname)) {
+      const file = url.pathname.slice(1);
+      const body = await fs.readFile(path.join(__dirname, file));
+      res.writeHead(200, { 'Content-Type': file.endsWith('.css') ? 'text/css' : 'application/javascript', 'Cache-Control': 'no-store' });
+      res.end(body);
+      return;
+    }
+
     if (req.method === 'GET' && url.pathname === '/palletvisionMobile.js') {
       const jsPath = path.join(__dirname, 'palletvisionMobile.js');
       const jsContent = await fs.readFile(jsPath, 'utf8');
@@ -497,6 +548,14 @@ export class PalletVisionServer {
     if (req.method === 'GET' && url.pathname === '/api/health') {
       const lock = this.uploadLockStatus();
       json({ status: 'ok', palletCount: this.pallets.length, uploadBusy: lock.uploadBusy, uploadLock: lock.uploadLock });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/pallets/inventory') {
+      await this.withUploadLock('mobile_upload', async () => {
+        const { sample, photos } = await readCountUpload(req, () => this.touchUploadLock());
+        json(await this.storeCount(sample, photos, deviceToken));
+      });
       return;
     }
 
