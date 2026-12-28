@@ -59,6 +59,15 @@ export async function installEngine() {
 }
 
 let keeper: ChildProcess | undefined;
+export function keepLinuxRunning() {
+  // WSL can suspend background services when no client remains attached.
+  if (!keeper) {
+    const child = spawn(wsl, [...prefix, 'sleep', 'infinity'], { windowsHide: true, stdio: 'ignore' });
+    keeper = child;
+    child.on('error', () => {});
+    child.on('close', () => { if (keeper === child) keeper = undefined; });
+  }
+}
 export function releaseLinux() { keeper?.kill(); keeper = undefined; }
 
 export async function docker(host: HostControl, args: string[], useLinux = existsSync(marker(host))) {
@@ -70,13 +79,7 @@ export async function docker(host: HostControl, args: string[], useLinux = exist
     await run(wsl, [...prefix, 'sh', '-ec',
       'docker info >/dev/null 2>&1 || service docker start; os=$(docker info --format "{{.OperatingSystem}}"); case "$os" in *"Docker Desktop"*) exit 1;; esac'],
       'Check the WSL engine and disable Docker Desktop integration for Schwalbe-ToolKit.', 90000);
-    // WSL can suspend background services when no client remains attached.
-    if (!keeper) {
-      const child = spawn(wsl, [...prefix, 'sleep', 'infinity'], { windowsHide: true, stdio: 'ignore' });
-      keeper = child;
-      child.on('error', () => {});
-      child.on('close', () => { if (keeper === child) keeper = undefined; });
-    }
+    keepLinuxRunning();
   }
   const yaml = await readFile(host.composeFile(), 'utf8');
   const result = await run(wsl, [...prefix, 'docker', 'compose', '-f', '-', ...args.slice(3)], error,

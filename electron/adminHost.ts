@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { registerStartup } from './startup';
-import { docker } from './dockerHost';
-import { registerSetup, stopInventory } from './serverSetup';
+import { docker, keepLinuxRunning, marker } from './dockerHost';
+import { registerSetup, stopInventory, waitForFreePort } from './serverSetup';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -46,6 +46,7 @@ export async function registerAdmin(window: () => BrowserWindow | null) {
   const timer = setInterval(() => { void poll().catch(error => note(error instanceof Error ? error.message : 'Administration poll failed.')); }, 2000);
   app.on('before-quit', () => clearInterval(timer));
 
+  const active = new Map<ServiceName, Promise<void>>();
   startup.begin();
 
   function note(line: string) {
@@ -98,7 +99,7 @@ export async function registerAdmin(window: () => BrowserWindow | null) {
     next.services = await serviceSnapshots();
     next.database = describeDatabase(control?.databaseUrl() || '');
     next.remoteEnabled = control?.snapshot().enabled ?? false;
-    next.remoteStatus = control?.snapshot().status ?? 'off';
+    next.remoteStatus = next.remoteEnabled ? control?.snapshot().status ?? 'off' : 'off';
     try {
       const response = await callApi('/api/admin/me');
       const profile = response.body as Pick<AdminView, 'email' | 'role' | 'permissions'>;
@@ -136,17 +137,41 @@ export async function registerAdmin(window: () => BrowserWindow | null) {
     const control = getHostControl();
     const postgres = await postgresStatus();
     const apiUp = Boolean(control?.controller.fastApiReady);
-    const tunnel = control?.snapshot().status ?? 'off';
+    const remote = control?.snapshot();
+    const tunnel = remote?.enabled ? remote.status : 'off';
     return [
       postgres,
-      { name: 'fastapi', status: apiUp ? 'running' : control?.controller.phase === 'starting' ? 'starting' : 'stopped', detail: apiUp ? `Listening on 127.0.0.1:${FASTAPI_PORT}` : 'Website server stopped' },
-      { name: 'tunnel', status: tunnel === 'connected' ? 'running' : tunnel === 'starting' || tunnel === 'reconnecting' ? 'starting' : tunnel === 'error' ? 'error' : 'stopped', detail: control?.snapshot().error || (tunnel === 'connected' ? 'Remote website connected' : 'Remote website off') }
+      { name: 'fastapi', status: apiUp ? 'running' : control?.controller.phase === 'starting' ? 'starting' : 'stopped', detail: apiUp ? `Listening on 127.0.0.1:${FASTAPI_PORT}` : control?.controller.error || 'Website server stopped' },
+      { name: 'tunnel', status: tunnel === 'connected' ? 'running' : tunnel === 'starting' || tunnel === 'reconnecting' ? 'starting' : tunnel === 'error' ? 'error' : 'stopped', detail: tunnel === 'off' ? 'Remote website off' : remote?.error || (tunnel === 'connected' ? 'Remote website connected' : 'Connecting') }
     ];
   }
 
-  async function execute(service: ServiceName, action: ServiceAction) {
+  async function execute(service: ServiceName, action: ServiceAction): Promise<void> {
+    // Cloudflare and the local website share the same listener.
+    const target = service === 'tunnel' ? 'fastapi' : service;
+    const pending = active.get(target);
+    if (pending) {
+      await pending;
+      return execute(service, action);
+    }
+    const task = changeService(service, action);
+    active.set(target, task);
+    try { await task; } finally { active.delete(target); }
+  }
+
+  async function changeService(service: ServiceName, action: ServiceAction) {
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
+    if (action === 'start') {
+      if (service === 'fastapi' && (control.controller.fastApiReady || control.controller.phase === 'starting')) return;
+      if (service === 'tunnel' && control.snapshot().enabled &&
+          ['starting', 'connected', 'reconnecting'].includes(control.controller.phase)) return;
+      if (service === 'postgres' && (await postgresStatus()).status === 'running') {
+        if (existsSync(marker(control))) keepLinuxRunning();
+        startup.database(true);
+        return;
+      }
+    }
     if (service === 'postgres') {
       await docker(control, composeArgs(control.composeFile(), action));
       startup.database(action !== 'stop');
@@ -158,12 +183,14 @@ export async function registerAdmin(window: () => BrowserWindow | null) {
     await mkdir(path.join(control.directory, 'backups'), { recursive: true, mode: 0o700 }).catch(() => undefined);
     if (action === 'stop') startup.websiteStopped();
     if (service === 'fastapi') {
-      if (action === 'stop' || (action === 'restart' && control.snapshot().enabled)) {
+      if (action === 'stop') {
         await control.applyEnabled(false);
       }
       if (action === 'start' || action === 'restart') {
         if (control.snapshot().enabled) await control.applyEnabled(true);
         else {
+          if (action === 'restart') control.controller.stop();
+          await waitForFreePort(FASTAPI_PORT);
           await control.controller.startApi(control.buildLaunch(databaseUrl, extras()));
           if (!control.controller.fastApiReady) throw new Error(control.controller.error || 'The website server did not start.');
         }
@@ -171,14 +198,19 @@ export async function registerAdmin(window: () => BrowserWindow | null) {
       note(`Website server ${action} finished.`);
       return;
     }
-    if (action === 'stop') await control.applyEnabled(false);
-    else await control.applyEnabled(true);
+    if (action === 'stop') {
+      if (control.snapshot().enabled) await control.applyEnabled(false);
+    } else await control.applyEnabled(true);
     note(`Cloudflare Tunnel ${action} finished.`);
   }
 
   async function enqueueOrRun(service: ServiceName, action: ServiceAction, confirm: unknown) {
     if (!confirmMatches(action, confirm)) throw new Error(`Type ${action === 'start' ? 'START' : action === 'stop' ? 'STOP' : 'RESTART'} to confirm this action.`);
     const control = getHostControl();
+    if (action === 'start') {
+      const current = (await view()).services.find(item => item.name === service);
+      if (current?.status === 'running' || current?.status === 'starting') return;
+    }
     if (control?.controller.fastApiReady) {
       const queued = await callApi(`/api/admin/services/${service}/${action}`, { method: 'POST', body: { confirm } });
       if (!queued.ok) throw new Error(messageFrom(queued.body));

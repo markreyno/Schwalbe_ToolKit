@@ -315,6 +315,8 @@ footer > span:last-child { display: flex; gap: 8px; align-items: center; font-we
 .admin-block label, .admin-panel label { font-size: 13px; color: #425762; }
 .admin-block button, .admin-panel button, .admin-actions button { margin-right: 8px; margin-top: 8px; background: #fff; border: 1px solid #ccd6e0; border-radius: 8px; padding: 8px 12px; }
 .admin-list { list-style: none; padding: 0; }
+.admin-confirm label { display:grid; gap:10px; margin:12px 0; }
+.admin-confirm input { box-sizing:border-box; min-width:0; width:100%; }
 .admin-confirm { background: #f4f7f8; border-radius: 10px; padding: 14px; }
 .admin-block pre { white-space: pre-wrap; background: #f4f7f8; padding: 12px; border-radius: 8px; font-size: 12px; }
 

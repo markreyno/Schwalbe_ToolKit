@@ -46,6 +46,15 @@ function occupied(port: number) {
   });
 }
 
+// Windows taskkill returns before the listener has necessarily released its port.
+export async function waitForFreePort(port: number) {
+  for (let i = 0; i < 50; i++) {
+    if (!await occupied(port)) return;
+    await delay(100);
+  }
+  throw new Error('Port ' + port + ' is still in use. Stop the other website process and try again.');
+}
+
 let inventory: ChildProcess | undefined;
 let requested = false;
 export function inventoryExited() { return requested && !inventory; }

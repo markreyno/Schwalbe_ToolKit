@@ -207,3 +207,31 @@ test('disabling tunnel recovery cancels a queued reconnect and preserves the run
   assert.equal(controller.fastApiReady, true);
   controller.stop();
 });
+
+test('repeated local starts keep the same website through startup and recovery', async () => {
+  const { controller, children } = harness(async () => true);
+  const local = { ...launch(), localOnly: true };
+  await Promise.all([controller.startApi(local), controller.startApi(local)]);
+  await controller.startApi(local);
+  assert.equal(children.length, 1);
+  assert.equal(controller.fastApiReady, true);
+  children[0].emit('exit', 1);
+  assert.equal(controller.fastApiReady, false);
+  await controller.startApi(local);
+  children[0].stderr.emit('data', 'address already in use');
+  assert.equal(children.length, 2);
+  assert.equal(controller.fastApiReady, true);
+  assert.equal(controller.phase, 'off');
+  controller.stop();
+});
+
+test('repeated tunnel starts do not replace the website or connector', async () => {
+  const { controller, children } = harness(async () => true);
+  await Promise.all([controller.start(launch()), controller.start(launch())]);
+  children[1].stdout.emit('data', 'Registered tunnel connection');
+  await controller.start(launch());
+  assert.equal(controller.phase, 'connected');
+  assert.equal(children.length, 2);
+  assert.equal(controller.fastApiReady, true);
+  controller.stop();
+});
