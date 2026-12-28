@@ -1,6 +1,6 @@
 {
   "name": "schwalbe-toolkit",
-  "version": "1.7.10",
+  "version": "1.7.11",
   "private": true,
   "engines": {
     "node": ">=22.12.0"
@@ -71,12 +71,22 @@
       {
         "from": "web",
         "to": "web",
-        "filter": ["api/**/*.py", "migrations/**/*.sql", "dist/**/*", "docker-compose.yml", "requirements.txt"]
+        "filter": [
+          "api/**/*.py",
+          "migrations/**/*.sql",
+          "dist/**/*",
+          "docker-compose.yml",
+          "requirements.txt"
+        ]
       },
       {
         "from": "python",
         "to": "server",
-        "filter": ["inventory/**/*.py", "run_inventory.py", "requirements.txt"]
+        "filter": [
+          "inventory/**/*.py",
+          "run_inventory.py",
+          "requirements.txt"
+        ]
       }
     ],
     "win": {
