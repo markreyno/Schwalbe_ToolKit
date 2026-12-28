@@ -1,4 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
+import { docker } from './dockerHost';
+import { registerSetup, stopInventory } from './serverSetup';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -31,6 +33,7 @@ const emptyView = (): AdminView => ({
 });
 
 export function registerAdmin(window: () => BrowserWindow | null) {
+  registerSetup(window, () => execute('fastapi', 'start'));
   const hostToken = hostAdminToken;
 
   let logLines: string[] = [];
@@ -123,7 +126,7 @@ export function registerAdmin(window: () => BrowserWindow | null) {
 
   async function serviceSnapshots(): Promise<ServiceSnapshot[]> {
     const control = getHostControl();
-    const postgres = await postgresStatus(control?.composeFile() ?? '');
+    const postgres = await postgresStatus();
     const apiUp = Boolean(control?.controller.fastApiReady);
     const tunnel = control?.snapshot().status ?? 'off';
     return [
@@ -137,11 +140,8 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
     if (service === 'postgres') {
-      const localUrl = fallbackLocalUrl(control);
-      await runProcess('docker', composeArgs(control.composeFile(), action), [control.databaseUrl() || localUrl, control.localDatabasePassword], {
-        ...process.env,
-        POSTGRES_PASSWORD: control.localDatabasePassword
-      });
+      await docker(control, composeArgs(control.composeFile(), action));
+      if (action === 'stop') stopInventory();
       note(`PostgreSQL ${action} finished.`);
       return;
     }
@@ -208,6 +208,7 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     const url = (await readFile(secret, 'utf8')).trim();
     if (!/^postgres(ql)?:\/\//.test(url)) throw new Error('The pending database connection was not a PostgreSQL URL.');
     const wasServing = control.snapshot().enabled || control.controller.fastApiReady;
+    stopInventory();
     await control.setDatabaseUrl(url);
     await rm(secret, { force: true });
     await rm(pending, { force: true });
@@ -333,10 +334,11 @@ function messageFrom(body: unknown) {
   return 'The administration service could not complete that request.';
 }
 
-async function postgresStatus(composeFile: string): Promise<ServiceSnapshot> {
-  if (!composeFile) return { name: 'postgres', status: 'stopped', detail: 'Docker Compose file was not found.' };
+async function postgresStatus(): Promise<ServiceSnapshot> {
+  const host = getHostControl();
+  if (!host) return { name: 'postgres', status: 'stopped', detail: 'Docker Compose file was not found.' };
   try {
-    const output = await capture('docker', ['compose', '-f', composeFile, 'ps', '--status', 'running', '--services']);
+    const output = await docker(host, ['compose', '-f', host.composeFile(), 'ps', '--status', 'running', '--services']);
     const running = output.split(/\r?\n/).includes('postgres');
     return { name: 'postgres', status: running ? 'running' : 'stopped', detail: running ? 'Local PostgreSQL container is running.' : 'Local PostgreSQL container is stopped.' };
   } catch {
@@ -344,29 +346,8 @@ async function postgresStatus(composeFile: string): Promise<ServiceSnapshot> {
   }
 }
 
-function capture(command: string, args: string[]) {
-  return new Promise<string>((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = '';
-    child.stdout?.on('data', chunk => { output += String(chunk); });
-    child.on('error', reject);
-    child.on('exit', code => code === 0 ? resolve(output) : reject(new Error('command failed')));
-  });
-}
-
 function fallbackLocalUrl(control: { localDatabasePassword: string } | null | undefined) {
   return localDatabaseUrl(control?.localDatabasePassword ?? '') ?? '';
-}
-
-function runProcess(command: string, args: string[], secrets: string[], env: NodeJS.ProcessEnv = process.env) {
-  return new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    const note = (chunk: unknown) => redactSecrets(String(chunk), secrets);
-    child.stdout?.on('data', note);
-    child.stderr?.on('data', note);
-    child.on('error', () => reject(new Error('The service command could not be started.')));
-    child.on('exit', code => code === 0 ? resolve() : reject(new Error('The service command failed.')));
-  });
 }
 
 function testConnection(python: string, cwd: string, databaseUrl: string) {

@@ -178,6 +178,7 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
       await saveSecrets();
     },
     buildLaunch: (databaseUrl, extras: HostLaunchExtras) => ({
+      localOnly: !settings.enabled && existsSync(path.join(directory, 'wsl-engine')),
       python: pythonCommand(webRoot()),
       cwd: webRoot(),
       cloudflared: cloudflaredCommand(),
@@ -308,6 +309,8 @@ function webRoot() {
 }
 
 function pythonCommand(cwd: string) {
+  const managed = path.join(app.getPath('userData'), 'remote-access', 'runtime', 'Scripts', 'python.exe');
+  if (existsSync(managed) && existsSync(path.join(path.dirname(managed), '../ready'))) return managed;
   const windows = path.join(cwd, '.venv', 'Scripts', 'python.exe');
   const unix = path.join(cwd, '.venv', 'bin', 'python');
   if (existsSync(windows)) return windows;

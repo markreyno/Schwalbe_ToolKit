@@ -4,6 +4,24 @@ Administrators configure the website database, the FastAPI server, and the Cloud
 
 The Tailscale freight upload service is separate. Administration does not change it.
 
+## Windows server setup
+
+On the hosting PC, open **Administration → Server setup wizard** in the desktop app. The wizard and PowerShell launcher are desktop-only. Use a trusted Windows account with current WSL, hardware virtualization, Windows Python 3.12 (with the Python launcher or on PATH), and internet access. A Windows feature installation may require administrator approval and a restart. Reopen the wizard after restarting.
+
+1. Install the dedicated **Schwalbe-ToolKit** Ubuntu 24.04 distribution under WSL 2. Use this same Windows account whenever hosting.
+2. Install Ubuntu's Docker Engine, CLI and Compose packages. Manage this engine from PowerShell with `wsl -d Schwalbe-ToolKit -u root -- docker ps`. Docker Desktop is not required.
+3. Prepare the website and inventory dependencies in a private Windows Python environment under the ToolKit profile.
+4. Back up any existing database before starting. The wizard uses a separate Docker volume in WSL. It does not copy existing data, replace a configured external connection or stop competing services. Stop conflicting services on ports 5432, 8787 and 8080 before continuing.
+5. Select **Start local server**. The wizard runs the PostgreSQL 16 Compose service, checks credentials, starts the website and inventory APIs and checks inventory database health. Open http://127.0.0.1:8787 on this PC and create accounts in **Employees**. Remote access must be configured separately.
+
+Keep the desktop app open while hosting. After reopening it, use **Server setup wizard → Start local server** to resume. Windows hosts the APIs, while PostgreSQL persists in the WSL volume. Never unregister the distribution or delete its volume unless you have verified a backup.
+
+**Open PowerShell terminal** opens a separate interactive window as the current Windows user. It starts beside the installed executable or at the repository root during development. Closing ToolKit leaves that terminal open.
+
+### Moving to Linux later
+
+Schedule a counting pause, sync offline scans, and create a final backup in Administration. Copy the backup to a safe location outside WSL. On Linux, deploy the same `web/docker-compose.yml` using Docker Engine and Compose with a new private `POSTGRES_PASSWORD`. Restore the custom-format dump with PostgreSQL 16 pg_restore into a fresh database. Check products, employee accounts, list totals and scan logs before switching clients. The Compose file binds PostgreSQL to loopback. Plan to host the APIs alongside it or configure a private database connection. Migrating the APIs, host credentials and external access is a separate deployment step.
+
 ## Sign-in
 
 Desktop Administration trusts the local host profile. Anyone using it has administrator access. Create the first browser administrator in **Employees**. Browser Inventory uses the same sign-in and employee role as the website.

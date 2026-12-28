@@ -14,6 +14,7 @@ export interface ToolkitAPI {
   pickerWater(action: 'sync', data?: { pickers?: { id: string; name: string; intervalDays: number; lastWatered: string; wateringLog?: string[] }[] }): Promise<{ ok: boolean }>;
   updates(action: 'status' | 'check' | 'download' | 'install'): Promise<UpdateState>;
   remoteAccess(action: 'status' | 'save' | 'setToken' | 'clearToken' | 'setDatabaseUrl' | 'setEnabled' | 'installCloudflared' | 'chooseCloudflared', data?: { publicOrigin?: string; teamDomain?: string; accessAud?: string; employeeDomain?: string; adminEmails?: string; accessTested?: boolean; token?: string; databaseUrl?: string; enabled?: boolean }): Promise<RemoteAccessState>;
+  serverSetup(action: 'check' | 'wsl' | 'engine' | 'runtime' | 'start' | 'terminal'): Promise<import('./serverSetup').SetupState | void>;
   admin(action: 'status' | 'bootstrap' | 'login' | 'logout' | 'service' | 'saveDatabase' | 'testDatabase' | 'backup' | 'restore' | 'schedule' | 'saveEmployee' | 'revokeEmployee' | 'reinstateEmployee' | 'revokeSession', data?: Record<string, unknown>): Promise<AdminView>;
   onRemoteAccessState(callback: (state: RemoteAccessState) => void): () => void;
   onUpdateState(callback: (state: UpdateState) => void): () => void;

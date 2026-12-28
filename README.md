@@ -68,6 +68,8 @@ The output includes a Windows x64 NSIS installer, its `.blockmap`, `latest.yml`,
 
 The executable and desktop window use `assets/schwalbe.ico`, converted from the existing Schwalbe artwork in `src/assets/schwalbe-supersign.png`. To regenerate its seven sizes after replacing the artwork, run `./scripts/create-icon.ps1` before packaging.
 
+For a Windows host without Docker Desktop, see [Server setup wizard](docs/administration.md#windows-server-setup). Windows packaging also builds the website. Run `npm --prefix web ci` before `npm run package` or `npm run package:dir`.
+
 ## Publish an update
 
 Commit the changes to `main`, then bump and tag the version:

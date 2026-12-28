@@ -167,12 +167,29 @@ def write_private(path: Path, content: str) -> None:
         pass
 
 
+def wsl_database_command(tool: str) -> list[str] | None:
+    config = os.environ.get("TOOLKIT_CONFIG_DIR")
+    if (os.name != "nt" or not config or os.environ.get("TOOLKIT_DATABASE_MODE") != "local"
+            or not database_url().endswith("@127.0.0.1:5432/schwalbe_toolkit")
+            or not (Path(config) / "wsl-engine").is_file()):
+        return None
+    return ["wsl.exe", "-d", "Schwalbe-ToolKit", "-u", "root", "--cd", "/", "--exec",
+            "docker", "exec", "-i", "schwalbe-toolkit-postgres-1", tool, "-U", "schwalbe"]
+
+
 def default_dump(path: Path) -> None:
     url = database_url()
     password, clean = split_database_url(url)
     env = os.environ.copy()
     if password:
         env["PGPASSWORD"] = password
+    command = wsl_database_command("pg_dump")
+    if command:
+        with path.open("wb") as output:
+            result = subprocess.run(command + ["-Fc", "schwalbe_toolkit"], stdout=output, check=False)
+        if result.returncode != 0 or not path.stat().st_size:
+            raise HTTPException(500, "The WSL database backup failed.")
+        return
     if shutil.which("pg_dump"):
         result = subprocess.run(
             ["pg_dump", "--format=custom", "--file", str(path), "--dbname", clean, "--no-password"],
@@ -202,6 +219,14 @@ def default_restore(path: Path) -> None:
     env = os.environ.copy()
     if password:
         env["PGPASSWORD"] = password
+    command = wsl_database_command("pg_restore")
+    if command:
+        with path.open("rb") as source:
+            result = subprocess.run(command + ["--clean", "--if-exists", "--no-owner", "-d", "schwalbe_toolkit"],
+                                    stdin=source, check=False)
+        if result.returncode != 0:
+            raise HTTPException(500, "The WSL database restore failed.")
+        return
     if shutil.which("pg_restore"):
         result = subprocess.run(
             ["pg_restore", "--clean", "--if-exists", "--no-owner", "--dbname", clean, "--no-password", str(path)],

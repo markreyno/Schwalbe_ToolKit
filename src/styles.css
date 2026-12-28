@@ -255,3 +255,7 @@ textarea{font:inherit}textarea:focus-visible{outline:3px solid #39738f;outline-o
 }
 .inv-browser-link .inv-muted { font-weight: 400; text-decoration: underline; overflow-wrap: anywhere; }
 .inv-browser-link:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
+
+.setup-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; padding:16px; list-style:none; border:1px solid var(--border-default); border-radius:12px; }
+.setup-checks li { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-primary); }
+.setup-checks svg { flex-shrink:0; color:var(--text-secondary); }

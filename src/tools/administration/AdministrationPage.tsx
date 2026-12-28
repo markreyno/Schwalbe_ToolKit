@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ServerSetup } from './ServerSetup';
 import { Link } from '@tanstack/react-router';
 import { ArrowLeft, Database, Shield } from 'lucide-react';
 import { adminPermissions, type AdminView } from '../../../shared/admin';
@@ -86,6 +87,7 @@ export function AdministrationPage() {
     </header>
     {error && <div className="error-panel" role="alert">{error}</div>}
     {prompt && <ConfirmDialog prompt={prompt} busy={busy} onCancel={() => setPrompt(null)} />}
+    <ServerSetup refresh={() => void run(() => window.toolkit.admin('status'))} />
     {!view.signedIn && <section className="water-panel">
       <h2>Website service</h2>
       <p className="remote-note">Start the database and website service to manage employees and backups on this computer.</p>

@@ -29,6 +29,7 @@ export type RemoteAccessLaunch = {
   configDir?: string;
   serviceLog?: string;
   databaseMode?: string;
+  localOnly?: boolean;
 };
 
 type SpawnOptions = { cwd?: string; env: NodeJS.ProcessEnv };
@@ -57,7 +58,7 @@ export function apiEnvironment(base: NodeJS.ProcessEnv, launch: RemoteAccessLaun
   const env = definedEnv({
     ...base,
     TOOLKIT_WEB_ENV: 'production',
-    TOOLKIT_REMOTE_AUTH: '1',
+    TOOLKIT_REMOTE_AUTH: launch.localOnly ? '0' : '1',
     TOOLKIT_LOCAL_TOKEN: launch.localToken,
     TOOLKIT_ACCESS_TEAM: launch.teamDomain,
     TOOLKIT_ACCESS_AUD: launch.accessAud,
@@ -127,6 +128,7 @@ export class RemoteAccessController {
   }
 
   async start(launch: RemoteAccessLaunch) {
+    if (launch.localOnly) throw new Error('Local-only services cannot start a tunnel.');
     this.serving = false;
     this.desired = true;
     this.launch = launch;

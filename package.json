@@ -67,6 +67,16 @@
       {
         "from": "build/python/toolkit-backend",
         "to": "python"
+      },
+      {
+        "from": "web",
+        "to": "web",
+        "filter": ["api/**/*.py", "migrations/**/*.sql", "dist/**/*", "docker-compose.yml", "requirements.txt"]
+      },
+      {
+        "from": "python",
+        "to": "server",
+        "filter": ["inventory/**/*.py", "run_inventory.py", "requirements.txt"]
       }
     ],
     "win": {
