@@ -7,23 +7,17 @@
 <title>Inventory Management · Schwalbe ToolKit</title>
 <link rel="stylesheet" href="/hub.css?counts=5">
 <link rel="manifest" href="/manifest.webmanifest">
-<script type="module" src="/inventory.js?counts=6"></script>
+<script type="module" src="/inventory.js?counts=7"></script>
 </head>
 <body>
 <main class="shell phone-inventory">
-  <nav><a class="back-link" href="/">← All tools</a><button id="logout" hidden>Sign out</button></nav>
+  <nav><a class="back-link" href="/">← All tools</a></nav>
   <header class="page-heading">
     <p class="eyebrow">SHIPPING &amp; WAREHOUSE</p>
     <h1>Inventory Management</h1>
     <p class="subtitle">Choose an open list to count stock by location.</p>
   </header>
-  <p id="notice" role="status" tabindex="-1">Checking your session…</p>
-  <form class="panel" id="login" hidden>
-    <h2>Employee sign-in</h2>
-    <label>Email<input id="email" type="email" autocomplete="username" required></label>
-    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
-    <button class="primary">Sign in</button>
-  </form>
+  <p id="notice" role="status" tabindex="-1">Loading open lists…</p>
   <section class="panel" id="lists" hidden>
     <nav><h2>Open lists</h2><button id="refresh">Refresh</button></nav>
     <div id="choices"></div>

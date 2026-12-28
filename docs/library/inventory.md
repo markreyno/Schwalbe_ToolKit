@@ -66,13 +66,13 @@ Choose **Master list** to see each part number once for the selected folder. Sel
 
 ## Count together across warehouses
 
-Each team signs in with its own employee account in the browser or phone PWA and opens the same list. Split the work by area or bay. WH1 BS bay 1 and WH2 BS bay 1 are distinct locations. Their scans add to the same part total, and each counter edits their own scans. To prevent duplicate counts, only one employee can count a given part in the same area and bay. Confirm all teams have finished that part before locking it. Locking a part stops further scans of that part across all areas on this list.
+Each team opens the same list. The website uses employee accounts. The HTTPS phone PWA opens directly and records scans under a separate identity for each phone browser profile. Split the work by area or bay. WH1 BS bay 1 and WH2 BS bay 1 are distinct locations. Their scans add to the same part total, and each counter edits their own scans. To prevent duplicate counts, only one employee can count a given part in the same area and bay. Confirm all teams have finished that part before locking it. Locking a part stops further scans of that part across all areas on this list.
 
 ## Count through a connection loss
 
 Open the list while connected. Keep it open in the same browser or phone PWA. Scan a numeric bay and continue scanning listed parts or bundle labels. You can switch numeric bays and areas while disconnected. The device keeps up to 500 pending scans per employee and list, including bay changes. If storage is full, stop and reconnect. Rescan any entry marked as unsaved.
 
-Open **Review scans** to check the pending locations and quantities. Shared totals and scan history reflect confirmed entries. Sync retries automatically every 10 seconds, or choose **Sync now**. If the page closes, reconnect, sign in as the original employee and reopen that list on the same device and site. Do not clear site data.
+Open **Review scans** to check the pending locations and quantities. Shared totals and scan history reflect confirmed entries. Sync retries automatically every 10 seconds, or choose **Sync now**. If the page closes, reconnect and reopen the list in the same browser profile on the same device and site. On the website, use the original employee account. Do not clear site data.
 
 Check rejected scans with your team before removing or retrying them. Wait for all devices to sync before editing, locking parts or sending the list for review.
 
@@ -80,7 +80,7 @@ Check rejected scans with your team before removing or retrying them. Wait for a
 
 1. Sign in as an employee and open **Inventory Management → Count lists**. Select an open list.
 2. Choose **WH1 BS**, **WH1 OS**, **WH2 BS** or **WH2 OS**. Scan the bay number. Keyboard scanners can send Enter or Tab, or send a rapid burst of characters without a suffix. A new numeric bay (1–4 digits) is registered in the selected area if the code does not match a product.
-3. Check the active bay above the product field. Scan the side barcode for a bundle or an individual tire. A plain part number adds one piece. Each scan is recorded under your employee account on this list. Bulk scans are grouped by bay and part under **Bay scan**.
+3. Check the active bay above the product field. Scan the side barcode for a bundle or an individual tire. A plain part number adds one piece. Each scan is recorded under your employee account or phone identity on this list. Bulk scans are grouped by bay and part under **Bay scan**.
 4. Wait for confirmation before leaving. Scan another bay number to switch automatically. Scan directly from the list without clicking a field. For a damaged label, click **Bay, part number or barcode**, type the code and press Enter. The same field recognizes both bays and products. Changing area or reopening the list also clears the active bay.
 
 The **Counted** column shows pieces counted against expected pieces, such as **20/100**, or just the counted quantity for blind lists. Each scan appears under its part, newest first. Choose **Edit** on your own scan to change the number of singles or boxes. Enter the total number of packages represented by that one scan. For example, 20 boxes × 10 pieces adds 200 pieces to the count. Other scans stay unchanged. Choose **Save** to apply the correction.

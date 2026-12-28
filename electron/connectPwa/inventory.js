@@ -30,9 +30,8 @@ function resetPhoto() {
 }
 
 function show(id) {
-  for (const panel of ['login', 'lists', 'count']) el(panel).hidden = id !== panel;
-  el('logout').hidden = id === 'login';
-  (id === 'count' ? el('feedback') : el('login').parentElement).insertBefore(el('notice'), id === 'count' ? null : el('login'));
+  for (const panel of ['lists', 'count']) el(panel).hidden = id !== panel;
+  (id === 'count' ? el('feedback') : el('lists').parentElement).insertBefore(el('notice'), id === 'count' ? null : el('lists'));
   if (id !== 'count') {
     generation++;
     resetPhoto();
@@ -48,7 +47,6 @@ function show(id) {
     el('parts').replaceChildren();
     el('title').textContent = '';
   }
-  if (id === 'login') el('choices').replaceChildren();
 }
 
 async function request(path, body, method = 'POST') {
@@ -57,7 +55,6 @@ async function request(path, body, method = 'POST') {
     ...(body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
   });
   const data = await response.json();
-  if (response.status === 401 || (response.status === 403 && path === 'count-lists')) show('login');
   if (!response.ok) throw Object.assign(new Error(data.error || 'Could not complete that request.'), { status: response.status });
   return data;
 }
@@ -120,20 +117,6 @@ async function listCounts() {
   }
 }
 
-el('login').onsubmit = event => {
-  event.preventDefault();
-  run(async () => {
-    const password = el('password').value;
-    el('password').value = '';
-    await request('login', { email: value('email'), password });
-    await listCounts();
-  });
-};
-el('logout').onclick = () => run(async () => {
-  await request('logout', {});
-  show('login');
-  el('login').reset();
-});
 el('change').onclick = el('refresh').onclick = () => run(listCounts);
 el('photo').onchange = () => {
   const file = el('photo').files[0];
