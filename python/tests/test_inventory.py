@@ -55,6 +55,43 @@ class InventoryApiTests(unittest.TestCase):
         self.client = TestClient(self.app)
         self.admin = self.login("admin", "schwalbe-dev")
 
+    def test_shared_database_keeps_website_and_inventory_audits_separate(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        self.addCleanup(engine.dispose)
+        with engine.begin() as conn:
+            conn.exec_driver_sql("CREATE TABLE audit_events (id INTEGER PRIMARY KEY, actor_email TEXT NOT NULL, action TEXT NOT NULL)")
+            conn.exec_driver_sql("INSERT INTO audit_events VALUES (1, 'lead@example.com', 'backup')")
+        for _ in range(2):
+            app = create_app(self.app.state.settings, engine)
+            app.state.desktop_key = "d" * 64
+            app.state.web_key = "w" * 64
+            with TestClient(app, client=("127.0.0.1", 50001)) as client:
+                session = client.post("/api/auth/desktop-session", headers={"X-Desktop-Key": app.state.desktop_key})
+                self.assertEqual(session.status_code, 200)
+                headers = {"x-inventory-key": app.state.web_key, "x-inventory-subject": "employee:12",
+                           "x-inventory-name": "lead@example.com", "x-inventory-role": "admin"}
+                self.assertEqual(client.get("/api/auth/me", headers=headers).status_code, 200)
+                self.assertEqual(client.get("/api/audit", headers=headers).status_code, 200)
+        with engine.connect() as conn:
+            self.assertEqual(conn.exec_driver_sql("SELECT action FROM audit_events").all(), [("backup",)])
+            self.assertEqual(conn.exec_driver_sql("SELECT count(*) FROM inventory_audit_events").scalar(), 2)
+
+    def test_preserve_legacy_inventory_history_and_detect_schema_failure(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        self.addCleanup(engine.dispose)
+        app = create_app(self.app.state.settings, engine)
+        app.state.desktop_key = "d" * 64
+        with TestClient(app) as client:
+            self.assertEqual(client.post("/api/auth/desktop-session", headers={"X-Desktop-Key": app.state.desktop_key}).status_code, 200)
+            with engine.begin() as conn:
+                conn.exec_driver_sql("ALTER TABLE inventory_audit_events RENAME TO audit_events")
+            self.assertEqual(client.get("/api/health").status_code, 503)
+        restarted = create_app(self.app.state.settings, engine)
+        with TestClient(restarted) as client:
+            self.assertEqual(client.get("/api/health").status_code, 200)
+        with engine.connect() as conn:
+            self.assertEqual(conn.exec_driver_sql("SELECT action FROM inventory_audit_events").all(), [("user.hub_link",)])
+
     def test_employee_identity(self):
         integrated = create_app(self.app.state.settings, self.engine)
         integrated.state.web_key = "w" * 64

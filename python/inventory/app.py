@@ -11,7 +11,8 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response as StarletteResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import event, inspect, text
+from sqlalchemy import event, inspect, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
@@ -20,7 +21,7 @@ from sqlalchemy.schema import CreateIndex
 
 from inventory import service
 from inventory.errors import ApiError
-from inventory.models import Base, User, area_bay_index, global_label_index
+from inventory.models import AuditEvent, Base, User, area_bay_index, global_label_index
 from inventory.security import make_token, read_user_id
 from inventory.settings import Settings
 
@@ -211,6 +212,18 @@ def _enable_sqlite_fk(engine):
         cursor.close()
 
 
+def _preserve_inventory_audit(engine):
+    # Older standalone databases used the same name as the website's admin log.
+    # Never rename or copy the website table, which has a different schema.
+    with engine.begin() as conn:
+        schema = inspect(conn)
+        if schema.has_table("inventory_audit_events") or not schema.has_table("audit_events"):
+            return
+        columns = {column["name"] for column in schema.get_columns("audit_events")}
+        if "actor_email" not in columns and set(AuditEvent.__table__.columns.keys()) <= columns:
+            conn.execute(text("ALTER TABLE audit_events RENAME TO inventory_audit_events"))
+
+
 def create_app(settings, engine=None, *, standalone=False):
     if engine is None:
         from sqlalchemy import create_engine
@@ -218,6 +231,7 @@ def create_app(settings, engine=None, *, standalone=False):
             raise RuntimeError("DATABASE_URL must be a PostgreSQL connection string for the shared inventory database.")
         engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
     _enable_sqlite_fk(engine)
+    _preserve_inventory_audit(engine)
     Base.metadata.create_all(engine)
     if "folder_id" not in {col["name"] for col in inspect(engine).get_columns("count_lists")}:
         with engine.begin() as conn:
@@ -339,8 +353,13 @@ def create_app(settings, engine=None, *, standalone=False):
 
     @app.get("/api/health")
     def health(request: Request):
-        with request.app.state.engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
+        try:
+            with request.app.state.engine.connect() as connection:
+                # Validate every mapped sign-in column without reading or creating accounts.
+                for model in (User, AuditEvent):
+                    connection.execute(select(model).limit(0)).close()
+        except SQLAlchemyError:
+            return JSONResponse(status_code=503, content={"ok": False, "detail": "Inventory account or audit storage unavailable."})
         return {"ok": True, "database": request.app.state.engine.dialect.name, "areas": service.areas()}
 
     @app.post("/api/auth/desktop-session")

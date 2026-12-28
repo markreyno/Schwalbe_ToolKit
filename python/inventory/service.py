@@ -136,6 +136,8 @@ def ensure_hub_user(db, email, role, settings, display_name=""):
         "Linked website account {} as {}.".format(email, role),
         after=user_payload(user),
     )
+    # Fail before sending a successful browser response if the link cannot be logged.
+    db.flush()
     return user
 
 

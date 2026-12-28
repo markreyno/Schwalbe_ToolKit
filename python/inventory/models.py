@@ -174,7 +174,7 @@ class RecountRequest(Base):
 
 
 class AuditEvent(Base):
-    __tablename__ = "audit_events"
+    __tablename__ = "inventory_audit_events"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     actor_id: Mapped[str] = mapped_column(String(36))
