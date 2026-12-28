@@ -14,9 +14,23 @@ On the hosting PC, open **Administration → Server setup wizard** in the deskto
 4. Back up any existing database before starting. The wizard uses a separate Docker volume in WSL. It does not copy existing data, replace a configured external connection or stop competing services. Stop conflicting services on ports 5432, 8787 and 8080 before continuing.
 5. Select **Start local server**. The wizard runs the PostgreSQL 16 Compose service, checks credentials, starts the website and inventory APIs and checks inventory database health. Open http://127.0.0.1:8787 on this PC and create accounts in **Employees**. Remote access must be configured separately.
 
-Keep the desktop app open while hosting. After reopening it, use **Server setup wizard → Start local server** to resume. Windows hosts the APIs, while PostgreSQL persists in the WSL volume. Never unregister the distribution or delete its volume unless you have verified a backup.
+Keep the desktop app running while hosting. Use **Automatic startup** to resume selected services or choose **Server setup wizard → Start local server** to start them manually. Windows hosts the APIs, while PostgreSQL persists in the WSL volume. Never unregister the distribution or delete its volume unless you have verified a backup.
 
 **Open PowerShell terminal** opens a separate interactive window as the current Windows user. It starts beside the installed executable or at the repository root during development. Closing ToolKit leaves that terminal open.
+
+## Automatic startup
+
+On the host PC, open **Administration → Automatic startup**, select the options you want and choose **Save startup settings**. Settings apply to this Windows user on this computer. Complete Server setup before enabling the local database and inventory.
+
+- **Start ToolKit when I sign in to Windows** launches the installed desktop app after sign-in. A signed-out computer will not start hosting.
+- **Minimize to the system tray on close** keeps the app running when you close the window. Click its tray icon to reopen it. Right-click the icon and choose **Quit ToolKit and stop hosting** to exit.
+- **Start PostgreSQL** starts the wizard's local WSL engine and PostgreSQL container before the APIs. It skips a separately configured external database.
+- **Start the website** starts the local website on port 8787.
+- **Start Inventory Management** starts the inventory API on port 8080. Browser counting also requires the website.
+- **Reconnect Cloudflare Tunnel** resumes an already enabled tunnel together with its authenticated website. It cannot enable remote access for the first time. If you disable this option, enable Remote access manually next time you need it.
+- **Restart failed services** checks for stopped managed processes every 30 seconds while ToolKit runs. Use the app's service controls for intentional stops. Docker also has its own container restart policy.
+
+Login, tray and recovery preferences apply when saved. Startup choices take effect when ToolKit next opens. Existing hosts retain their Cloudflare reconnection behavior by default.
 
 ### Moving to Linux later
 

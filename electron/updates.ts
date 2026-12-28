@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { allowExit } from './startup';
 import { autoUpdater } from 'electron-updater';
 import type { UpdateState } from '../shared/protocol';
 
@@ -50,7 +51,7 @@ export function registerUpdates(getWindow: () => BrowserWindow | null) {
         detail: 'Finish any printing first. Your current counter and other unsaved tool state will be cleared.',
         buttons: ['Restart and install', 'Later'], defaultId: 1, cancelId: 1
       });
-      if (response === 0) { setImmediate(() => autoUpdater.quitAndInstall(false, true)); }
+      if (response === 0) { setImmediate(() => { allowExit(); autoUpdater.quitAndInstall(false, true); }); }
       else busy = false;
     }
     return state;

@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
+import { registerStartup } from './startup';
 import { docker } from './dockerHost';
 import { registerSetup, stopInventory } from './serverSetup';
 import { spawn } from 'node:child_process';
@@ -32,13 +33,20 @@ const emptyView = (): AdminView => ({
   logTail: ''
 });
 
-export function registerAdmin(window: () => BrowserWindow | null) {
-  registerSetup(window, () => execute('fastapi', 'start'));
+export async function registerAdmin(window: () => BrowserWindow | null) {
+  const startup = await registerStartup(window, {
+    startDatabase: () => execute('postgres', 'start'),
+    databaseRunning: async () => (await postgresStatus()).status === 'running',
+    startWebsite: () => execute('fastapi', 'start')
+  });
+  registerSetup(window, () => execute('fastapi', 'start'), () => startup.database(true));
   const hostToken = hostAdminToken;
 
   let logLines: string[] = [];
   const timer = setInterval(() => { void poll().catch(error => note(error instanceof Error ? error.message : 'Administration poll failed.')); }, 2000);
   app.on('before-quit', () => clearInterval(timer));
+
+  startup.begin();
 
   function note(line: string) {
     const control = getHostControl();
@@ -141,12 +149,14 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     if (!control) throw new Error('Administration is not ready.');
     if (service === 'postgres') {
       await docker(control, composeArgs(control.composeFile(), action));
+      startup.database(action !== 'stop');
       if (action === 'stop') stopInventory();
       note(`PostgreSQL ${action} finished.`);
       return;
     }
     const databaseUrl = control.databaseUrl().trim() || fallbackLocalUrl(control);
     await mkdir(path.join(control.directory, 'backups'), { recursive: true, mode: 0o700 }).catch(() => undefined);
+    if (action === 'stop') startup.websiteStopped();
     if (service === 'fastapi') {
       if (action === 'stop' || (action === 'restart' && control.snapshot().enabled)) {
         await control.applyEnabled(false);

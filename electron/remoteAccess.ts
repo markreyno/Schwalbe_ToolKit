@@ -199,16 +199,6 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
 
   app.on('before-quit', () => controller.stop());
   app.on('window-all-closed', () => controller.stop());
-  if (settings.enabled) {
-    void applyEnabled(true).catch(async error => {
-      settings = { ...settings, enabled: false };
-      await saveSettings().catch(() => undefined);
-      controller.stop();
-      controller.phase = 'error';
-      controller.error = error instanceof Error ? error.message : 'Remote access did not start.';
-      publish();
-    });
-  }
 
   async function saveForm(data: Record<string, unknown>) {
     const origin = typeof data.publicOrigin === 'string' ? data.publicOrigin : settings.publicOrigin;

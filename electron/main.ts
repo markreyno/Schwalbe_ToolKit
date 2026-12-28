@@ -6,6 +6,7 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { registerFreight } from './freight';
 import { registerRemoteAccess } from './remoteAccess';
+import { attachTrayClose } from './startup';
 import { registerAdmin } from './adminHost';
 import { registerPalletVision } from './palletvision';
 import { registerConnectPwa } from './connectPwa';
@@ -32,6 +33,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   Menu.setApplicationMenu(null);
+  attachTrayClose(mainWindow);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url === inventoryBrowserUrl(Boolean(developmentURL))) {
       void shell.openExternal(url).catch(() => console.warn('Could not open inventory in the browser.'));
@@ -109,7 +111,7 @@ app.whenReady().then(async () => {
   app.on('before-quit', () => { void caTrust.close(); });
   void tlsManager.runStartupCertificateCheck();
   await registerRemoteAccess(() => mainWindow);
-  registerAdmin(() => mainWindow);
+  await registerAdmin(() => mainWindow);
   createWindow();
   app.on('activate', () => { if (!mainWindow) createWindow(); });
 });

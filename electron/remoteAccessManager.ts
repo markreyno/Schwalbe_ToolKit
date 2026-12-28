@@ -98,6 +98,7 @@ export class RemoteAccessController {
   error = '';
   fastApiReady = false;
   logTail: string[] = [];
+  reconnect = true;
   private desired = false;
   private serving = false;
   private generation = 0;
@@ -226,12 +227,19 @@ export class RemoteAccessController {
 
   private schedule(generation: number, restart: () => void) {
     if (!this.desired || generation !== this.generation) return;
+    if (!this.reconnect) {
+      this.fail('Remote access disconnected. Automatic reconnection is off.');
+      return;
+    }
     this.phase = 'reconnecting';
     this.attempt += 1;
     const delay = Math.min(30_000, 1000 * 2 ** Math.min(this.attempt, 5));
     this.note(`Remote access disconnected. Reconnecting in ${Math.round(delay / 1000)}s.`);
     void this.deps.sleep(delay).then(() => {
-      if (this.desired && generation === this.generation) restart();
+      if (this.desired && generation === this.generation) {
+        if (this.reconnect) restart();
+        else this.fail('Automatic reconnection is off.');
+      }
     });
   }
 

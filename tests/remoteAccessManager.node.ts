@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { parseStartup, startupDefaults, startupPlan } from '../shared/startup.ts';
 import { assertReleaseUrl, checksumFor, cloudflaredAsset, installOfficialCloudflared } from '../electron/cloudflaredBinary.ts';
 import { enablementError, publicOrigin, remoteAccessState, type RemoteSettings } from '../electron/remoteAccessConfig.ts';
 import { RemoteAccessController, buildCloudflaredArgs, buildFastApiArgs, type RemoteAccessLaunch, type SpawnedProcess } from '../electron/remoteAccessManager.ts';
@@ -181,4 +182,28 @@ test('cloudflared install checks the official checksum and host', async () => {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('startup settings are validated and a local launch cannot enable remote access', () => {
+  assert.throws(() => parseStartup({ ...startupDefaults, login: 'true' }));
+  assert.throws(() => parseStartup(null));
+  assert.deepEqual(parseStartup({ ...startupDefaults, extra: true }), startupDefaults);
+  assert.deepEqual(startupPlan(startupDefaults, false), { postgres: false, website: 'off', inventory: false });
+  assert.equal(startupPlan(startupDefaults, true).website, 'tunnel');
+  const local = { ...startupDefaults, postgres: true, website: true, inventory: true };
+  assert.deepEqual(startupPlan(local, false), { postgres: true, website: 'local', inventory: true });
+  assert.equal(startupPlan(local, true).website, 'tunnel');
+  assert.equal(startupPlan({ ...local, tunnel: false }, true).website, 'local');
+});
+
+test('disabling tunnel recovery cancels a queued reconnect and preserves the running website', async () => {
+  const { controller, children } = harness(async () => true);
+  await controller.start(launch());
+  children[1].emit('exit', 1, null);
+  controller.reconnect = false;
+  await Promise.resolve();
+  assert.equal(children.length, 2);
+  assert.equal(controller.phase, 'error');
+  assert.equal(controller.fastApiReady, true);
+  controller.stop();
 });

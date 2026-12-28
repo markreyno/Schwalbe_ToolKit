@@ -259,3 +259,9 @@ textarea{font:inherit}textarea:focus-visible{outline:3px solid #39738f;outline-o
 .setup-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; padding:16px; list-style:none; border:1px solid var(--border-default); border-radius:12px; }
 .setup-checks li { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-primary); }
 .setup-checks svg { flex-shrink:0; color:var(--text-secondary); }
+
+.startup-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:8px 18px; margin-top:16px; }
+.startup-options .remote-check { padding:12px; border:1px solid var(--border-default); border-radius:10px; color:var(--text-primary); cursor:pointer; }
+.startup-options .remote-check:has(:checked) { background:var(--brand-blue); }
+.startup-options input { accent-color:var(--brand-ink); width:16px; height:16px; flex-shrink:0; }
+.startup-options small { display:block; color:var(--text-secondary); font-size:12px; margin-top:3px; }

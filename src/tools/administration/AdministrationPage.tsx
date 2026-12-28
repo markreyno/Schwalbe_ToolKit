@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AutomaticStartup } from './AutomaticStartup';
 import { ServerSetup } from './ServerSetup';
 import { Link } from '@tanstack/react-router';
 import { ArrowLeft, Database, Shield } from 'lucide-react';
@@ -87,6 +88,7 @@ export function AdministrationPage() {
     </header>
     {error && <div className="error-panel" role="alert">{error}</div>}
     {prompt && <ConfirmDialog prompt={prompt} busy={busy} onCancel={() => setPrompt(null)} />}
+    <AutomaticStartup />
     <ServerSetup refresh={() => void run(() => window.toolkit.admin('status'))} />
     {!view.signedIn && <section className="water-panel">
       <h2>Website service</h2>

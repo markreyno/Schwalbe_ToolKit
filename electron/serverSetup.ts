@@ -47,7 +47,10 @@ function occupied(port: number) {
 }
 
 let inventory: ChildProcess | undefined;
+let requested = false;
+export function inventoryExited() { return requested && !inventory; }
 export function stopInventory() {
+  requested = false;
   if (inventory?.pid) {
     // Windows venv launchers may have a separate interpreter child.
     const child = spawn('taskkill.exe', ['/pid', String(inventory.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
@@ -65,7 +68,7 @@ async function healthy() {
   } catch { return false; }
 }
 
-async function startInventory(host: HostControl, url: string) {
+export async function startInventory(host: HostControl, url: string) {
   if (await healthy()) return;
   if (inventory || await occupied(8080)) throw new Error('Port 8080 is busy. Stop the existing inventory service first.');
   const child = spawn(interpreter(host), [path.join(source(), 'run_inventory.py')], {
@@ -79,7 +82,7 @@ async function startInventory(host: HostControl, url: string) {
   child.once('exit', clear);
   for (let i = 0; i < 120 && inventory === child; i++) {
     await delay(500);
-    if (await healthy()) return;
+    if (await healthy()) { requested = true; return; }
   }
   if (inventory === child) stopInventory();
   throw new Error('Inventory failed its database health check on port 8080. Check the Python environment and PostgreSQL.');
@@ -103,7 +106,7 @@ async function inspect(host: HostControl): Promise<SetupState> {
     customDatabase: !!host.databaseUrl() && host.databaseUrl() !== url };
 }
 
-export function registerSetup(window: () => BrowserWindow | null, startWebsite: () => Promise<void>) {
+export function registerSetup(window: () => BrowserWindow | null, startWebsite: () => Promise<void>, onDatabaseStarted: () => void) {
   let busy = false;
   app.on('before-quit', () => { stopInventory(); releaseLinux(); });
   ipcMain.handle('toolkit:server-setup', async (event, action: unknown) => {
@@ -132,6 +135,7 @@ export function registerSetup(window: () => BrowserWindow | null, startWebsite: 
         if (!existsSync(path.join(host.webRoot(), 'dist', 'index.html'))) throw new Error('Website build missing. Run npm --prefix web run build or reinstall ToolKit.');
         await docker(host, composeArgs(host.composeFile(), 'start'), true);
         await writeFile(marker(host), '1');
+        onDatabaseStarted();
         if (!(await inspect(host)).database) throw new Error('Check the PostgreSQL password and WSL localhost forwarding on port 5432.');
         if (!state.website) await startWebsite();
         await startInventory(host, url);

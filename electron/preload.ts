@@ -10,6 +10,7 @@ const api: ToolkitAPI = {
   pickerWater: (action, data) => ipcRenderer.invoke('toolkit:picker-water', action, data),
   updates: action => ipcRenderer.invoke('toolkit:updates', action),
   remoteAccess: (action, data) => ipcRenderer.invoke('toolkit:remote-access', action, data),
+  startup: options => ipcRenderer.invoke('toolkit:startup', options),
   serverSetup: action => ipcRenderer.invoke('toolkit:server-setup', action),
   admin: (action, data) => ipcRenderer.invoke('toolkit:admin', action, data),
   onRemoteAccessState: callback => {
