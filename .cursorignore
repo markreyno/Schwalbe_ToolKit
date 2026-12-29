@@ -1,0 +1,28 @@
+# Keep generated trees, lockfiles, and embedded binaries out of editor context.
+
+node_modules/
+web/node_modules/
+dist/
+dist-electron/
+build/
+release/
+release*/
+web/dist/
+web/.venv/
+web/.pglite/
+.venv/
+test-results/
+playwright-report/
+__pycache__/
+
+package-lock.json
+web/package-lock.json
+
+# One-line base64 logo. Replace the payload without reading it.
+electron/freightBrand.ts
+
+*.png
+*.ico
+*.webm
+*.mp4
+*.pyc
