@@ -6,7 +6,7 @@ Areas: `hub`, `counter`, `pallet`, `raffle`, `picker-water`, `freight`, `palletv
 
 Read the one file and line the outline names. Do not open a second tool. Do not read `README.md`, `PROJECT_BRIEF.md`, `docs/library`, `package-lock.json`, or `electron/freightBrand.ts` unless the task is that file.
 
-Python (`python/main.py`) implements only the counter and pallet labels. Every other tool is Electron IPC plus a React page. Phone pages are inline HTML and JS, not React.
+`python/main.py` implements the counter and pallet labels. Inventory logic lives under `python/inventory`. Other tools are Electron IPC plus a React page. Phone pages are inline HTML and JS, not React.
 
 Checks: `npm test` for Python, `npm run test:remote` for the Node admin and tunnel tests, `npm run test:context` for this map, `npm run web:test` for the website. `npm run test:e2e` rebuilds Electron; run it only when the change needs the desktop app.
 

@@ -10,4 +10,4 @@ A second argument searches that area and returns a short window per hit. Use it 
 
 Open only the owner file and the symbol line the outline names. Do not open another tool, README.md, PROJECT_BRIEF.md, docs/library, package-lock.json, or electron/freightBrand.ts unless the task is that file.
 
-Python implements counter and pallet labels only. Other tools are Electron IPC and a React page. Phone UI is static HTML and JS.
+`python/main.py` implements the counter and pallet labels. Inventory logic lives under `python/inventory`. Other tools are Electron IPC and a React page. Phone UI is static HTML and JS.

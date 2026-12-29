@@ -12,7 +12,7 @@ const areas = [
   {
     id: 'hub',
     blurb: 'Desktop shell, tool cards, and routes. Hash history so packaged files can navigate.',
-    read: ['src/app/router.tsx', 'src/app/toolRegistry.ts', 'src/pages/ToolHub.tsx', 'src/components/*.tsx', 'src/contexts/*.tsx', 'src/main.tsx', 'electron/main.ts', 'electron/preload.ts'],
+    read: ['src/app/router.tsx', 'src/app/toolRegistry.ts', 'src/pages/ToolHub.tsx', 'src/components/*.tsx', 'src/contexts/*.tsx', 'src/main.tsx', 'electron/main.ts', 'electron/preload.ts', 'electron/overview.ts', 'shared/Overview.tsx', 'shared/ToolRequestPage.tsx'],
     markup: ['src/styles.css'],
     tests: ['tests/desktop.spec.ts', 'tests/desktopCollapsibleSections.spec.ts']
   },
@@ -77,14 +77,15 @@ const areas = [
   {
     id: 'inventory',
     blurb: 'Desktop and website share the inventory screens. Python under python/inventory owns the count, catalog, and scan logic.',
-    read: ['src/tools/inventory/*', 'web/src/tools/inventory/*', 'python/inventory/*.py', 'python/run_inventory.py', 'shared/ProductScanner.tsx'],
-    tests: ['python/tests/test_inventory.py'],
+    read: ['src/tools/inventory/*', 'web/src/tools/inventory/*', 'python/inventory/*.py', 'python/run_inventory.py', 'shared/ProductScanner.tsx', 'shared/ProductBarcodes.tsx', 'shared/CountFolders.tsx', 'shared/AdminScanHistory.tsx', 'electron/phoneInventory.ts', 'electron/connectPwa/inventory.js', 'electron/connectPwa/inventory.queue.js', 'electron/connectPwa/inventory.confirm.js'],
+    markup: ['electron/connectPwa/inventory.html'],
+    tests: ['python/tests/test_inventory.py', 'tests/phoneInventory.spec.ts'],
     docs: ['docs/library/inventory.md']
   },
   {
     id: 'admin',
     blurb: 'Desktop Administration talks to the FastAPI service. Employee accounts and backups live in web/api.',
-    read: ['src/tools/administration/AdministrationPage.tsx', 'electron/adminHost.ts', 'electron/adminControl.ts', 'electron/hostControl.ts', 'shared/admin.ts', 'web/api/admin.py', 'web/api/admin_auth.py', 'web/api/backup.py', 'web/src/pages/AdminPage.tsx'],
+    read: ['src/tools/administration/AdministrationPage.tsx', 'src/tools/administration/AutomaticStartup.tsx', 'src/tools/administration/ServerSetup.tsx', 'electron/adminHost.ts', 'electron/adminControl.ts', 'electron/hostControl.ts', 'electron/startup.ts', 'electron/serverSetup.ts', 'shared/admin.ts', 'shared/startup.ts', 'shared/serverSetup.ts', 'web/api/admin.py', 'web/api/admin_auth.py', 'web/api/backup.py', 'web/src/pages/AdminPage.tsx'],
     tests: ['tests/adminControl.node.ts', 'web/tests/test_admin.py'],
     docs: ['docs/administration.md']
   },
