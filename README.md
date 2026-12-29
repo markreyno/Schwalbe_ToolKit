@@ -23,7 +23,7 @@ If Python is not on PATH, set `$env:PYTHON_PATH` to its executable before runnin
 
 The tool hub is also a React website in `web/`. It keeps the desktop hub layout. A FastAPI service reads and writes PostgreSQL: tool names, descriptions, welcome copy, and the test notification. PostgreSQL runs in Docker. The site opens on a sign-in page. Employees and administrators use that same page, and the account decides which tools appear. Administrators also see Connect PWA, PalletVision Data Collector, and Administration.
 
-Inventory Management, Library, and Connect PWA open in the browser with the same information as the desktop tools. Library shows the same guides. Connect PWA shows the live phone-hub status, QR code, reachability, and connected devices from the desktop app. The other tools still run in the desktop app.
+Inventory Management, Library, and Connect PWA open in the browser with the same information as the desktop tools. Library shows the same guides. Connect PWA shows the live phone-hub status, QR code, reachability, and connected devices from the desktop app. The other tools still run in the desktop app. The website shows the same chat box as the desktop app after sign-in.
 
 ```powershell
 cd web
@@ -67,6 +67,8 @@ npm run package
 The output includes a Windows x64 NSIS installer, its `.blockmap`, `latest.yml`, and an unpacked app in `release/win-unpacked`. `npm run package:dir` builds only the unpacked app for development. Local packaging does not publish anything. This project currently produces unsigned installers, so Windows may display an unknown-publisher warning. No signing certificate or GitHub token is embedded in the app.
 
 The executable and desktop window use `assets/schwalbe.ico`, converted from the existing Schwalbe artwork in `src/assets/schwalbe-supersign.png`. To regenerate its seven sizes after replacing the artwork, run `./scripts/create-icon.ps1` before packaging.
+
+For a Windows host without Docker Desktop, see [Server setup wizard](docs/administration.md#windows-server-setup). Windows packaging also builds the website. Run `npm --prefix web ci` before `npm run package` or `npm run package:dir`.
 
 ## Publish an update
 
@@ -135,14 +137,17 @@ The Electron host owns the LAN HTTP listener, filesystem writes, checksums, and 
 
 ## Inventory Management
 
-Inventory for WH1 BS, WH1 OS, WH2 BS, and WH2 OS lives in one PostgreSQL database. The desktop tool and the website served by the inventory service both use it. See the in-app Library guide for scanning, AP+ imports, blind counts, recounts, and approval.
+Inventory for WH1 BS, WH1 OS, WH2 BS, and WH2 OS lives in one PostgreSQL database. The desktop tool and the Toolkit website both use it. See the in-app Library guide for scanning, AP+ imports, blind counts, recounts, and approval.
 
 ```powershell
 pip install -r python/requirements.txt
 $env:DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@db-host:5432/schwalbe_inventory"
 $env:INVENTORY_SECRET = "a-long-random-string"
-$env:INVENTORY_ADMIN_PASSWORD = "change-this-password"
 python python/run_inventory.py
 ```
 
-Open that address in a browser, or enter it in Inventory Management on the desktop. `INVENTORY_DEV=1` supplies a local secret and the password `schwalbe-dev` when those two values are omitted. Do not use development mode on the warehouse network.
+Run the inventory service on 127.0.0.1 port 8080 under the same host profile as the Toolkit website. Desktop Administration and Inventory open with administrator access. Browser users sign in once using an account managed under Administration → Employees.
+
+## Chatbot
+
+Click **Chat** in the bottom-right corner of any page, type a message, and send it. After the initial placeholder, the mascot cycles through playful replies from `shared/chatReplies.ts`. There is no retrieval or model yet. The same chat box is on the website after sign-in.

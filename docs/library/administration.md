@@ -17,3 +17,7 @@ Employees without an administration permission do not see the page. The server r
 Destructive actions ask you to type a confirmation word, such as STOP, MIGRATE, or the backup id. Passwords and the tunnel token are not shown after they are saved.
 
 Freight Pictures still uses Tailscale on the local network. Administration does not change that upload service.
+
+## Employee access
+
+Desktop Administration opens automatically for anyone using the host Windows profile. Protect access to that profile. Under **Employees**, create the first browser administrator with an email and password. The website and Inventory share this account. Revoking an employee blocks both browser services.

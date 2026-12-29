@@ -23,7 +23,7 @@ async function launchFreight(browser: import('@playwright/test').Browser) {
   await app.evaluate(({ dialog }, storagePath) => {
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [storagePath] })) as any;
   }, storage);
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Freight Pictures', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Freight Pictures' }).click();
   await page.getByRole('button', { name: 'Choose folder', exact: true }).click();
   await page.getByLabel('Company', { exact: true }).fill('Paw');
   await page.getByLabel('Date shipped').fill('2026-10-28');

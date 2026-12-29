@@ -1,8 +1,12 @@
-import { app, BrowserWindow, ipcMain, Menu } from 'electron';
+import { inventoryBrowserUrl } from '../shared/inventoryUrl';
+import { registerOverview } from './overview';
+import { requestMailto } from '../shared/toolRequest';
+import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { registerFreight } from './freight';
 import { registerRemoteAccess } from './remoteAccess';
+import { attachTrayClose } from './startup';
 import { registerAdmin } from './adminHost';
 import { registerPalletVision } from './palletvision';
 import { registerConnectPwa } from './connectPwa';
@@ -29,7 +33,13 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   Menu.setApplicationMenu(null);
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  attachTrayClose(mainWindow);
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url === inventoryBrowserUrl(Boolean(developmentURL))) {
+      void shell.openExternal(url).catch(() => console.warn('Could not open inventory in the browser.'));
+    }
+    return { action: 'deny' };
+  });
   mainWindow.webContents.on('will-navigate', event => event.preventDefault());
   mainWindow.webContents.on('render-process-gone', () => bridge.stop());
   mainWindow.webContents.on('did-start-loading', () => bridge.stop());
@@ -52,6 +62,12 @@ app.whenReady().then(async () => {
   const command = app.isPackaged ? path.join(process.resourcesPath, 'python', 'toolkit-backend.exe') : (process.env.PYTHON_PATH || 'python');
   bridge = new PythonBridge(command, app.isPackaged ? [] : ['-u', path.join(__dirname, '../python/main.py')], () => {
     mainWindow?.webContents.send('toolkit:backend-failed');
+  });
+  registerOverview(() => mainWindow);
+  ipcMain.handle('toolkit:request-email', (event, subject: string, body: string) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Untrusted tool request.');
+    if (typeof subject !== 'string' || typeof body !== 'string' || subject.length > 120 || body.length > 1600) throw new Error('Invalid request.');
+    return shell.openExternal(requestMailto(subject, body));
   });
   ipcMain.handle('toolkit:inventory-session', async event => {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Untrusted tool request.');
@@ -95,7 +111,7 @@ app.whenReady().then(async () => {
   app.on('before-quit', () => { void caTrust.close(); });
   void tlsManager.runStartupCertificateCheck();
   await registerRemoteAccess(() => mainWindow);
-  registerAdmin(() => mainWindow);
+  await registerAdmin(() => mainWindow);
   createWindow();
   app.on('activate', () => { if (!mainWindow) createWindow(); });
 });

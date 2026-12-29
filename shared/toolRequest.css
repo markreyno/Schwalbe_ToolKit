@@ -1,0 +1,33 @@
+.workspace-note .note-symbol {
+  flex: 0 0 36px;
+  height: 36px;
+  color: var(--brand-ink);
+  background: var(--brand-blue);
+  border: 1px solid var(--border-default);
+  text-decoration: none;
+}
+.workspace-note .note-symbol:hover { background: var(--brand-blue-hover); }
+.workspace-note .note-symbol svg { display: block; margin: auto; }
+.tool-request { max-width: 780px; }
+.tool-request h2:not(:first-child) { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border-default); }
+.tool-request textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+}
+.tool-request :is(input, textarea, select):focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.tool-request :is(input, textarea, select) { font-weight: 400; }
+.request-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 14px; }
+.tool-request .request-fields label { margin: 0; }
+.request-recipient { margin: 20px 0 14px; color: var(--text-secondary); }
+.request-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.tool-request .request-actions button:first-child { background: var(--brand-ink); color: var(--surface-page); }
+.tool-request .request-actions button:first-child:hover { background: var(--brand-ink-hover); }
+.tool-request [role=status]:not(:empty) { margin-top: 12px; }

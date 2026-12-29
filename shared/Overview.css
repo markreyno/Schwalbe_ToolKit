@@ -1,0 +1,56 @@
+.pulse { grid-template-columns: minmax(0, 1fr); container-type: inline-size; display: grid; gap: 18px; color: var(--brand-ink); }
+.pulse-top, .pulse-detail, .pulse-metrics { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pulse-top { grid-template-columns: minmax(0, 1fr) minmax(230px, 28%); }
+.pulse .welcome-banner { min-height: 180px; margin: 0; padding: 26px 30px; }
+.pulse .welcome-banner h1 { margin: 12px 0; font-size: clamp(22px, 3cqw, 32px); line-height: 1.14; letter-spacing: -.035em; }
+.pulse .banner-art { width: 26%; right: 4%; height: 90%; }
+.pulse-controls { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
+.pulse-pair, .pulse-search, .pulse-link, .pulse-title, .pulse-row, .pulse-card h2 { display: flex; align-items: center; gap: 10px; }
+.pulse-pair, .pulse-search { border-radius: 10px; padding: 0 16px; min-height: 46px; font-size: 13px; }
+.pulse-pair { background: var(--brand-ink); color: var(--surface-page); justify-content: center; font-weight: 700; text-decoration: none; }
+.pulse-pair:hover { background: var(--brand-ink-hover); }
+.pulse-search { min-width: 0; background: white; border: 1px solid var(--border-default); color: var(--text-secondary); }
+.pulse-search:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.pulse-search input { border: 0; flex: 1; min-width: 0; font: inherit; outline: none; }
+.pulse-search kbd { border: 1px solid var(--border-default); padding: 1px 6px; border-radius: 4px; }
+.pulse-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pulse .freight-panel { margin: 0; padding: 18px; min-width: 0; border-color: var(--border-default); }
+.pulse .pulse-card { display: flex; flex-direction: column; gap: 6px; }
+.pulse .pulse-card h2 { font-size: 13px; font-weight: 650; margin: 0 0 8px; gap: 7px; }
+.pulse svg { flex-shrink: 0; }
+.pulse-card h2 svg, .pulse-row > svg { color: var(--focus-ring); }
+.pulse-card > strong { font-size: 30px; letter-spacing: -.04em; line-height: 1.15; margin-top: auto; }
+.pulse-card > span, .pulse-meter { color: var(--text-secondary); font-size: 12px; }
+.pulse-meter { display: grid; gap: 6px; align-items: center; grid-template-columns: 28px 1fr 52px; font-variant-numeric: tabular-nums; }
+.pulse-meter strong { text-align: right; color: var(--brand-ink); }
+.pulse-meter meter, .pulse-empty { width: 100%; min-width: 0; height: 6px; border: none; border-radius: 4px; background: var(--surface-page); }
+.pulse-meter meter::-webkit-meter-bar { background: var(--surface-page); border: 0; height: 6px; }
+.pulse-meter meter::-webkit-meter-optimum-value { background: var(--focus-ring); border-radius: 4px; }
+.pulse-checked { margin-left: auto; color: var(--text-secondary); font-size: 11px; }
+.pulse-title { justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; }
+.pulse .pulse-title h2 { font-size: 17px; margin: 0; }
+.pulse .pulse-panel button { font: inherit; font-size: 12px; font-weight: 600; min-height: 32px; padding: 7px 11px; }
+.pulse .pulse-pin[aria-pressed=false] { background: var(--surface-page); color: var(--text-secondary); }
+.pulse-row { min-height: 54px; font-size: 13px; border-top: 1px solid var(--border-default); }
+.pulse-row strong { margin-left: auto; font-weight: 600; text-align: right; font-size: 12px; }
+.pulse-link { flex: 1; color: inherit; text-decoration: none; font-weight: 600; padding: 8px 0; }
+.pulse-link:hover { text-decoration: underline; }
+.pulse-link > svg { margin-left: auto; color: var(--text-secondary); }
+.pulse-icon { background: var(--brand-blue); border-radius: 8px; width: 32px; height: 32px; display: grid; place-items: center; flex-shrink: 0; }
+@container (max-width: 865px) {
+  .pulse-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pulse .welcome-banner { padding: 20px; }
+  .pulse .banner-art { width: 21%; }
+}
+@container (max-width: 690px) {
+  .pulse-top, .pulse-detail { grid-template-columns: minmax(0, 1fr); }
+  .pulse-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 445px) {
+  .pulse-controls, .pulse-metrics { grid-template-columns: minmax(0, 1fr); }
+  .pulse-checked { order: 3; width: 100%; }
+  .pulse-row { font-size: 12px; }
+  .pulse .welcome-banner > div:first-child { max-width: 85%; }
+  .pulse .welcome-banner h1 { font-size: 20px; }
+  .pulse .banner-art { opacity: .35; }
+}

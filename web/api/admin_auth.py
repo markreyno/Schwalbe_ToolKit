@@ -264,6 +264,14 @@ def presented_session_token(request: Request) -> str:
 
 
 def current_actor(request: Request) -> Actor | None:
+    # Only the local Electron main process gets this per-launch credential.
+    if (request.url.path.startswith("/api/admin/") and request.client
+            and request.client.host in ("127.0.0.1", "::1")
+            and not request.headers.get("origin") and not request.headers.get("sec-fetch-site")
+            and request.headers.get("x-toolkit-desktop") == "1"):
+        from api.access import host_admin_token_ok
+        if host_admin_token_ok(request):
+            return Actor(email="desktop@localhost", role="admin", permissions=list(PERMISSIONS))
     if getattr(request.state, "host_admin", False) or getattr(request.state, "identity", None) is None:
         actor = session_actor(presented_session_token(request))
         if actor is not None:

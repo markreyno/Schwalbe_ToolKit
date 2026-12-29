@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { nextSetupStep, type SetupState } from '../shared/serverSetup.ts';
 import { buildDatabaseUrl, checkVerifier, composeArgs, confirmMatches, createVerifier, describeDatabase, localDatabaseUrl } from '../electron/adminControl.ts';
 import { RemoteAccessController, type RemoteAccessLaunch, type SpawnedProcess } from '../electron/remoteAccessManager.ts';
 import { seal, unseal } from '../electron/secretStore.ts';
@@ -80,7 +81,9 @@ test('the website server can run without opening the tunnel', async () => {
     teamDomain: 'schwalbe.cloudflareaccess.com', accessAud: 'audience-tag-1', employeeDomain: 'schwalbe.example', adminEmails: 'lead@schwalbe.example',
     hostAdminToken: 'h'.repeat(32)
   };
-  await controller.startApi(launch);
+  await assert.rejects(controller.start({ ...launch, localOnly: true }), /cannot start a tunnel/);
+  await controller.startApi({ ...launch, localOnly: true });
+  assert.equal(children[0].options.env.TOOLKIT_REMOTE_AUTH, '0');
   assert.equal(children.length, 1);
   assert.equal(children[0].command, 'python');
   assert.equal(children[0].options.env.TOOLKIT_HOST_ADMIN_TOKEN, 'h'.repeat(32));
@@ -89,4 +92,24 @@ test('the website server can run without opening the tunnel', async () => {
   controller.stopApi();
   assert.equal(children[0].killed, 'SIGTERM');
   assert.equal(controller.fastApiReady, false);
+});
+
+test('server setup resumes from host checks and protects configured databases', () => {
+  const state: SetupState = { folder: '', wsl: false, engine: false, runtime: false, managed: false,
+    database: false, website: false, inventory: false, customDatabase: false };
+  assert.equal(nextSetupStep(state), 'wsl');
+  state.wsl = true;
+  assert.equal(nextSetupStep(state), 'engine');
+  state.engine = true;
+  assert.equal(nextSetupStep(state), 'runtime');
+  state.runtime = true;
+  assert.equal(nextSetupStep(state), 'start');
+  state.managed = state.database = state.website = state.inventory = true;
+  assert.equal(nextSetupStep(state), 'ready');
+  for (const key of ['managed', 'database', 'website', 'inventory']) {
+    assert.equal(nextSetupStep({ ...state, [key]: false }), 'start');
+  }
+  state.customDatabase = true;
+  assert.equal(nextSetupStep(state), 'external');
+  assert.equal(nextSetupStep({ ...state, engine: false }), 'external');
 });

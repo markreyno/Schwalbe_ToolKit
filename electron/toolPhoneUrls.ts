@@ -5,7 +5,7 @@ export const FREIGHT_PHONE_PORT = 48731;
 export const PALLETVISION_PHONE_PORT = 48732;
 
 export type ConnectPwaToolLink = {
-  id: 'freight-pictures' | 'palletvision-collector';
+  id: 'freight-pictures' | 'palletvision-collector' | 'inventory-management';
   title: string;
   category: string;
   ready: boolean;
@@ -122,5 +122,12 @@ export function resolveConnectPwaTools(
     });
   }
 
+  tools.push({
+    id: 'inventory-management',
+    title: 'Inventory Management',
+    category: 'SHIPPING & WAREHOUSE',
+    ready: !insecure,
+    ...(insecure ? { message: 'Enable HTTPS for phone tools to sign in securely.' } : { url: '/inventory' })
+  });
   return tools;
 }

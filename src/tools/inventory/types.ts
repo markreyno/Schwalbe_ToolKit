@@ -49,6 +49,8 @@ export function placeLabel(row: CountLocation) {
 }
 
 export type CountItem = {
+  barcodes?: Product["barcodes"];
+  scans?: import("../../../shared/AdminScanHistory").AdminScan[];
   part_number: string;
   description: string;
   counted: boolean;
@@ -56,12 +58,16 @@ export type CountItem = {
   expected_qty?: number;
   variance?: number | null;
   locked?: boolean;
+  locked_at?: string | null;
+  locked_by_name?: string | null;
   can_lock?: boolean;
   locations: CountLocation[];
   teams: string[];
 };
 
 export type CountList = {
+  folder_id?: string | null;
+  folder_name?: string;
   id: string;
   name: string;
   status: string;

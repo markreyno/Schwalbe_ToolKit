@@ -1,3 +1,9 @@
+import hmac
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+from fastapi.responses import Response
 import os
 import re
 import threading
@@ -9,11 +15,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg.errors import UniqueViolation
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from api.access import access_decision, remote_auth_enabled
+from api.access import access_decision, remote_auth_enabled, host_admin_token_ok
 from api.admin import router as admin_router
 from api.admin import start_backup_scheduler
 from api.admin_auth import current_actor
-from api.connect_pwa import HubRequestError, fetch_hub
+from api.connect_pwa import HubRequestError, fetch_hub, fetch_overview
 from api.db import close_pool, connection, open_pool
 
 TOOL_ID = re.compile(r"^[a-z0-9-]{1,64}$")
@@ -21,6 +27,8 @@ ANNOUNCEMENT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 DIST = os.path.join(os.path.dirname(__file__), "..", "dist")
 DIST = os.path.abspath(DIST)
 MAX_BODY = 1024
+INVENTORY_LIMIT = 11 * 1024 * 1024
+INVENTORY_KEY = Path.home() / ".schwalbe-toolkit" / "inventory-web.key"
 ADMIN_BODY = 16384
 CONNECT_PWA_ACTIONS = {
     "status",
@@ -78,6 +86,8 @@ async def security_headers(request: Request, call_next):
     if request.method == "POST" and request.url.path.startswith("/api/"):
         length = request.headers.get("content-length")
         limit = ADMIN_BODY if request.url.path.startswith("/api/admin") else MAX_BODY
+        if request.url.path.startswith("/api/inventory/"):
+            limit = INVENTORY_LIMIT
         if length is not None and length.isdigit() and int(length) > limit:
             return JSONResponse({"error": "Request body is too large."}, status_code=413)
     denied = access_decision(request)
@@ -165,6 +175,52 @@ def health() -> dict:
     with connection() as conn:
         conn.execute("select 1")
     return {"ok": True, "engine": "postgresql", "connection": "server"}
+
+
+def database_overview():
+    pool = open_pool()
+    try:
+        with pool.connection(timeout=2) as conn:
+            row = conn.execute("""
+                select not pg_is_in_recovery() as primary_node,
+                       (select count(*) from pg_stat_activity where datname = current_database()
+                        and state = 'active' and wait_event_type = 'Lock') as waiting,
+                       event.created_at as backup, event.action as backup_action
+                from (values (1)) as health(id)
+                left join lateral (
+                    select created_at, action from audit_events
+                    where action in ('backup.create', 'backup.failed')
+                    order by created_at desc, id desc limit 1
+                ) as event on true
+            """).fetchone()
+    except Exception:
+        return None
+    stats = pool.get_stats()
+    return {
+        "primary": row["primary_node"],
+        "backupFailed": row["backup_action"] == "backup.failed",
+        "backup": row["backup"].isoformat() if row["backup"] else None,
+        "waiting": row["waiting"],
+        "used": stats["pool_size"] - stats["pool_available"],
+        "capacity": stats["pool_max"],
+    }
+
+
+@app.get("/api/admin/overview")
+def desktop_overview(request: Request):
+    key = os.environ.get("TOOLKIT_OVERVIEW_KEY", "")
+    dev = (os.environ.get("TOOLKIT_WEB_ENV") == "development" and len(key) >= 32
+           and request.client is not None and request.client.host == "127.0.0.1"
+           and hmac.compare_digest(key.encode(), request.headers.get("x-overview-key", "").encode()))
+    if not dev and not host_admin_token_ok(request):
+        raise HTTPException(403, "Desktop access required.")
+    return database_overview()
+
+
+@app.get("/api/overview")
+def overview(request: Request):
+    signed_in(request)
+    return {"database": database_overview(), "host": fetch_overview()}
 
 
 @app.get("/api/workspace")
@@ -365,6 +421,38 @@ def admin_status(request: Request) -> dict:
         if identity is None or identity.role != "admin":
             raise HTTPException(403, "This action requires an administrator.")
     return {"ok": True, "remoteAuth": remote_auth_enabled()}
+
+
+@app.api_route("/api/inventory/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"])
+async def inventory(request: Request, path: str):
+    actor = signed_in(request)
+    if not re.fullmatch(r"auth/me|locations/scan|(?:audit|products|count-lists)(?:/[a-zA-Z0-9_-]+)*", path):
+        raise HTTPException(404, "Unknown inventory endpoint.")
+    if request.method != "GET" and not allows_write(request):
+        raise HTTPException(403, "Same-origin requests only.")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > INVENTORY_LIMIT:
+            raise HTTPException(413, "Request body is too large.")
+        body.extend(chunk)
+    try:
+        key = INVENTORY_KEY.read_text(encoding="ascii").strip()
+        if len(key) != 64:
+            raise OSError
+        headers = {
+            "x-inventory-key": key,
+            "x-inventory-subject": f"employee:{actor.employee_id}" if actor.employee_id else "email:" + quote(actor.email.lower()),
+            "x-inventory-name": quote(actor.email),
+            "x-inventory-role": actor.role,
+            "content-type": request.headers.get("content-type", "application/json"),
+        }
+        async with httpx.AsyncClient(trust_env=False, timeout=60) as client:
+            result = await client.request(request.method, f"http://127.0.0.1:8080/api/{path}",
+                                          headers=headers, params=request.query_params.multi_items(), content=bytes(body))
+    except (OSError, httpx.HTTPError):
+        raise HTTPException(503, "The inventory service is unavailable.")
+    headers = {k: result.headers[k] for k in ("content-type", "content-disposition") if k in result.headers}
+    return Response(result.content, status_code=result.status_code, headers=headers)
 
 
 app.include_router(admin_router)

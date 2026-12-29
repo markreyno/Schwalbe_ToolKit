@@ -34,7 +34,7 @@ test.describe('Desktop collapsible sections', () => {
       localStorage.removeItem('schwalbe-collapse-connect-reachability');
       localStorage.removeItem('schwalbe-collapse-connect-devices');
     });
-    await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Connect PWA', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+    await page.locator('.app-sidebar').getByRole('link', { name: 'Connect PWA' }).click();
     await expect(page.getByRole('heading', { name: 'Connect PWA', level: 1 })).toBeVisible();
 
     const phoneHub = page.getByRole('button', { name: 'Phone hub server', exact: true });
@@ -69,7 +69,7 @@ test.describe('Desktop collapsible sections', () => {
   test('PalletVision collected pallets section collapses and persists', async () => {
     const { app, page } = await launchApp();
     await page.evaluate(() => localStorage.removeItem('schwalbe-collapse-palletvision-collected'));
-    await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'PalletVision Data Collector', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+    await page.locator('.app-sidebar').getByRole('link', { name: 'PalletVision Data Collector' }).click();
     const trigger = page.getByRole('button', { name: 'Collected pallets', exact: true });
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByText('No pallets collected yet.')).toBeHidden();

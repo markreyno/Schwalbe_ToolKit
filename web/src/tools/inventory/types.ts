@@ -48,7 +48,23 @@ export function placeLabel(row: CountLocation) {
   return row.kind === "pallet" && row.pallet_key ? `${place} pallet ${row.pallet_key}` : place;
 }
 
+export type BayScanLog = {
+  counter_name?: string;
+  id: string;
+  area: string;
+  bay: string;
+  code: string;
+  pieces: number;
+  packages: number;
+  scanned_at: string;
+  version: number;
+  editable: boolean;
+};
+
 export type CountItem = {
+  scans?: BayScanLog[];
+  product_name?: string;
+  barcodes?: Product["barcodes"];
   part_number: string;
   description: string;
   counted: boolean;
@@ -56,12 +72,17 @@ export type CountItem = {
   expected_qty?: number;
   variance?: number | null;
   locked?: boolean;
+  locked_at?: string | null;
+  locked_by_name?: string | null;
   can_lock?: boolean;
+  can_unlock?: boolean;
   locations: CountLocation[];
   teams: string[];
 };
 
 export type CountList = {
+  folder_id?: string | null;
+  folder_name?: string;
   id: string;
   name: string;
   status: string;

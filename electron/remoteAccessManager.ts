@@ -29,6 +29,7 @@ export type RemoteAccessLaunch = {
   configDir?: string;
   serviceLog?: string;
   databaseMode?: string;
+  localOnly?: boolean;
 };
 
 type SpawnOptions = { cwd?: string; env: NodeJS.ProcessEnv };
@@ -57,7 +58,7 @@ export function apiEnvironment(base: NodeJS.ProcessEnv, launch: RemoteAccessLaun
   const env = definedEnv({
     ...base,
     TOOLKIT_WEB_ENV: 'production',
-    TOOLKIT_REMOTE_AUTH: '1',
+    TOOLKIT_REMOTE_AUTH: launch.localOnly ? '0' : '1',
     TOOLKIT_LOCAL_TOKEN: launch.localToken,
     TOOLKIT_ACCESS_TEAM: launch.teamDomain,
     TOOLKIT_ACCESS_AUD: launch.accessAud,
@@ -97,6 +98,7 @@ export class RemoteAccessController {
   error = '';
   fastApiReady = false;
   logTail: string[] = [];
+  reconnect = true;
   private desired = false;
   private serving = false;
   private generation = 0;
@@ -127,6 +129,8 @@ export class RemoteAccessController {
   }
 
   async start(launch: RemoteAccessLaunch) {
+    if (launch.localOnly) throw new Error('Local-only services cannot start a tunnel.');
+    if (this.desired && (this.tunnel || this.phase === 'starting' || this.phase === 'reconnecting')) return;
     this.serving = false;
     this.desired = true;
     this.launch = launch;
@@ -155,15 +159,12 @@ export class RemoteAccessController {
     const launch = this.launch;
     const api = this.deps.spawn(launch.python, buildFastApiArgs(), { cwd: launch.cwd, env: apiEnvironment(this.baseEnv, launch) });
     this.api = api;
-    const note = (chunk: unknown) => this.note(String(chunk));
+    const note = (chunk: unknown) => { if (this.api === api) this.note(String(chunk)); };
     api.stdout.on('data', note);
     api.stderr.on('data', note);
     this.watch(api, () => this.api === api, () => { this.api = null; }, () => this.onApiExit(generation));
     const ready = await this.waitHealthy(generation);
-    if (!this.desired || generation !== this.generation) {
-      this.stopChildren();
-      return;
-    }
+    if (!this.desired || generation !== this.generation || this.api !== api) return;
     if (!ready) {
       this.fail('The website server did not become ready. The tunnel was not started.');
       this.generation += 1;
@@ -179,7 +180,7 @@ export class RemoteAccessController {
     const launch = this.launch;
     const tunnel = this.deps.spawn(launch.cloudflared, buildCloudflaredArgs(), { env: tunnelEnvironment(this.baseEnv, launch.token) });
     this.tunnel = tunnel;
-    const note = (chunk: unknown) => this.note(String(chunk));
+    const note = (chunk: unknown) => { if (this.tunnel === tunnel) this.note(String(chunk)); };
     tunnel.stdout.on('data', note);
     tunnel.stderr.on('data', note);
     this.watch(tunnel, () => this.tunnel === tunnel, () => { this.tunnel = null; }, () => this.onTunnelExit(generation));
@@ -224,12 +225,19 @@ export class RemoteAccessController {
 
   private schedule(generation: number, restart: () => void) {
     if (!this.desired || generation !== this.generation) return;
+    if (!this.reconnect) {
+      this.fail('Remote access disconnected. Automatic reconnection is off.');
+      return;
+    }
     this.phase = 'reconnecting';
     this.attempt += 1;
     const delay = Math.min(30_000, 1000 * 2 ** Math.min(this.attempt, 5));
     this.note(`Remote access disconnected. Reconnecting in ${Math.round(delay / 1000)}s.`);
     void this.deps.sleep(delay).then(() => {
-      if (this.desired && generation === this.generation) restart();
+      if (this.desired && generation === this.generation) {
+        if (this.reconnect) restart();
+        else this.fail('Automatic reconnection is off.');
+      }
     });
   }
 
@@ -259,7 +267,8 @@ export class RemoteAccessController {
   }
 
   async startApi(launch: RemoteAccessLaunch) {
-    if (this.desired) return;
+    if (this.desired || (this.serving && this.api && this.launch?.databaseUrl === launch.databaseUrl)) return;
+    this.fastApiReady = false;
     this.serving = true;
     this.launch = launch;
     this.error = '';
@@ -269,7 +278,7 @@ export class RemoteAccessController {
     this.stopApiOnly();
     const api = this.deps.spawn(launch.python, buildFastApiArgs(), { cwd: launch.cwd, env: apiEnvironment(this.baseEnv, launch) });
     this.api = api;
-    const note = (chunk: unknown) => this.note(String(chunk));
+    const note = (chunk: unknown) => { if (this.api === api) this.note(String(chunk)); };
     api.stdout.on('data', note);
     api.stderr.on('data', note);
     this.watch(api, () => this.api === api, () => { this.api = null; }, () => {

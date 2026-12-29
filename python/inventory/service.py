@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from inventory.domain import (
-    AREAS, areas_payload, body_hash, clean_area, clean_barcode, clean_idempotency_key,
+    AREAS, PART_RE, areas_payload, body_hash, clean_area, clean_barcode, clean_idempotency_key,
     clean_pallet_key, clean_part, clean_text, clean_username, dedupe_key, distinct_pair,
     dump_json, integrity_kind, load_json, map_headers, member_name, normalize_team,
     parse_qty, same_pair, summarize_parts, team_key,
@@ -18,7 +18,7 @@ from sqlalchemy.orm import selectinload
 
 from inventory.errors import ApiError
 from inventory.models import (
-    AuditEvent, CountEntry, CountList, CountListItem, CountSession, Location, LooseStock,
+    AuditEvent, BayScan, CountEntry, CountFolder, CountList, CountListItem, CountSession, Location, LooseStock,
     Pallet, Product, ProductBarcode, RecountRequest, SubmissionReceipt, User,
 )
 from inventory.security import hash_password, verify_password
@@ -136,6 +136,8 @@ def ensure_hub_user(db, email, role, settings, display_name=""):
         "Linked website account {} as {}.".format(email, role),
         after=user_payload(user),
     )
+    # Fail before sending a successful browser response if the link cannot be logged.
+    db.flush()
     return user
 
 
@@ -326,24 +328,71 @@ def _cell_text(row, mapping, key):
     return _excel_text(value)
 
 
-def import_label(db, actor, row, mapping, part, description, seen):
-    barcode = clean_barcode(_cell_text(row, mapping, "barcode"))
-    name = clean_text(_cell_text(row, mapping, "product_name"), "a product name", 160, required=True)
+def save_barcode_pair(db, actor, single, package, name, description, part, pieces, *, create_only=False):
+    single, package = clean_barcode(single), clean_barcode(package)
+    if single == package:
+        raise ApiError(422, "Single-unit and packaged-unit barcodes must be different.")
+    if pieces < 2:
+        raise ApiError(422, "A package must contain at least two pieces.")
+    with db.begin_nested():
+        first = save_label(db, actor, single, name, description, part, 1, create_only=create_only)
+        second = save_label(db, actor, package, name, description, part, pieces, create_only=create_only)
+    return "created" if "created" in (first, second) else "updated" if "updated" in (first, second) else "unchanged"
+
+
+def _validate_new_barcode(db, part, barcode, pieces):
+    if PART_RE.fullmatch(barcode):
+        other = find_product(db, barcode)
+        if other and (other.part_number.casefold() != part.casefold() or pieces != 1):
+            raise ApiError(409, "Barcode conflicts with an existing part number.")
+    if db.scalar(select(Location.id).where(func.lower(Location.barcode) == barcode.casefold())):
+        raise ApiError(409, "Barcode already belongs to a bay.")
+
+
+def update_barcodes(db, actor, product, changes):
+    before = product_payload(product, True)
+    current = {label.barcode: label for label in product.barcodes}
+    seen = set()
+    originals = set()
+    for change in changes:
+        code = clean_barcode(change.barcode)
+        if code in seen:
+            raise ApiError(422, "Use a different barcode for each packaging size.")
+        seen.add(code)
+        if change.original is not None:
+            label = current.get(change.original)
+            if not label or change.original in originals or label.pieces != change.original_pieces:
+                raise ApiError(409, "The barcode has changed. Refresh this product and try again.")
+            originals.add(change.original)
+            if (label.pieces == 1) != (change.pieces == 1):
+                raise ApiError(422, "A packaged unit must contain at least two pieces.")
+        if code != change.original:
+            if code in current or db.get(ProductBarcode, code):
+                raise ApiError(409, f"Barcode {code} is already registered.")
+            _validate_new_barcode(db, product.part_number, code, change.pieces)
+    for change in changes:
+        if change.original is None:
+            label = ProductBarcode(part_number=product.part_number, product_name=product.product_name)
+            product.barcodes.append(label)
+        else:
+            label = current[change.original]
+        label.barcode = change.barcode.strip()
+        label.pieces = change.pieces
+    product.updated_at = now()
     try:
-        pieces = parse_qty(row[mapping["pieces"]])
-        if pieces < 1:
-            raise ValueError
-    except (ValueError, OverflowError, IndexError):
-        raise ApiError(422, "Pieces must be a positive whole number.")
-    if barcode in seen:
-        raise ApiError(422, "Duplicate barcode in this file.")
-    status = save_label(db, actor, barcode, name, description, part, pieces)
-    seen.add(barcode)
-    return status
+        db.flush()
+    except IntegrityError as exc:
+        raise ApiError(409, "A barcode is already registered. Refresh this product.") from exc
+    after = product_payload(product, True)
+    record_audit(db, actor, "product.barcode", "product", product.part_number,
+                 f"Updated barcodes for {product.part_number}.", before=before, after=after)
+    return after
 
 
 def save_label(db, actor, barcode, name, description, part, pieces, *, create_only=False):
     label = db.get(ProductBarcode, barcode)
+    if not label:
+        _validate_new_barcode(db, part, barcode, pieces)
     if create_only and label:
         raise ApiError(409, "That barcode already exists. Use a different barcode for another pack size.")
     product = find_product(db, part)
@@ -388,13 +437,20 @@ def import_products(db, actor, content):
         created = updated = unchanged = skipped = 0
         errors = []
         seen = set()
+        legacy = {}
         for excel_row, row in enumerate(rows, start=1):
             if header is None:
                 if row and any(cell not in (None, "") for cell in row):
                     header = row
                     mapping = map_headers(header)
-                    if "pieces" in mapping and not {"barcode", "product_name"} <= mapping.keys():
-                        raise ApiError(400, "Include Barcode and Product Name with Pieces.")
+                    paired = "single_barcode" in mapping or "package_barcode" in mapping
+                    if paired and not {"single_barcode", "package_barcode", "product_name", "pieces"} <= mapping.keys():
+                        raise ApiError(400, "Include Single Unit Barcode, Packaged Unit Barcode, Product Name and Pieces per Package.")
+                    if not paired and ("barcode" in mapping or "pieces" in mapping):
+                        if not {"barcode", "product_name", "pieces"} <= mapping.keys():
+                            raise ApiError(400, "Include Barcode, Product Name and Pieces for each label.")
+                    elif not paired and "qty" not in mapping:
+                        raise ApiError(400, "Product imports require single-unit and packaged-unit barcodes.")
                 continue
             if row is None or all(cell in (None, "") for cell in row):
                 continue
@@ -405,7 +461,26 @@ def import_products(db, actor, content):
                 part = clean_part(_excel_text(raw_part))
                 description = clean_text(_cell_text(row, mapping, "description"), "a description", 400)
                 if "pieces" in mapping:
-                    status = import_label(db, actor, row, mapping, part, description, seen)
+                    name = clean_text(_cell_text(row, mapping, "product_name"), "a product name", 160, required=True)
+                    try:
+                        pieces = parse_qty(_cell_text(row, mapping, "pieces"))
+                        if pieces < 1:
+                            raise ValueError
+                    except (ValueError, OverflowError):
+                        raise ApiError(422, "Pieces must be a positive whole number.")
+                    if not paired:
+                        code = clean_barcode(_cell_text(row, mapping, "barcode"))
+                        if code in seen:
+                            raise ApiError(422, "Duplicate barcode in this file.")
+                        seen.add(code)
+                        legacy.setdefault(part.casefold(), []).append((excel_row, code, name, description, part, pieces))
+                        continue
+                    single = clean_barcode(_cell_text(row, mapping, "single_barcode"))
+                    package = clean_barcode(_cell_text(row, mapping, "package_barcode"))
+                    if single in seen or package in seen:
+                        raise ApiError(422, "Duplicate barcode in this file.")
+                    status = save_barcode_pair(db, actor, single, package, name, description, part, pieces)
+                    seen.update([single, package])
                     created += status == "created"
                     updated += status == "updated"
                     unchanged += status == "unchanged"
@@ -434,12 +509,13 @@ def import_products(db, actor, content):
             seen.add(key)
             existing = find_product(db, part)
             if existing is None:
-                product = Product(part_number=part, product_name=name, description=description, product_family=family, product_type=product_type, expected_qty=expected or 0, updated_at=now())
-                db.add(product)
-                db.flush()
-                created += 1
-                record_audit(db, actor, "product.create", "product", part, "Imported product {}.".format(part), after=product_payload(product, True))
+                skipped += 1
+                if len(errors) < 50:
+                    errors.append({"row": excel_row, "message": f"Add {part} with its barcodes before importing stock."})
                 continue
+            description = description or existing.description
+            family = family or existing.product_family
+            product_type = product_type or existing.product_type
             name = name or existing.product_name
             next_qty = existing.expected_qty if expected is None else expected
             before = product_payload(existing, True)
@@ -454,6 +530,21 @@ def import_products(db, actor, content):
             _apply_product(existing, description, family, product_type, next_qty)
             updated += 1
             record_audit(db, actor, "product.update", "product", existing.part_number, "Imported update for {}.".format(existing.part_number), before=before, after=product_payload(existing, True))
+        for labels in legacy.values():
+            try:
+                if not any(r[-1] == 1 for r in labels) or not any(r[-1] > 1 for r in labels):
+                    raise ApiError(422, "Include both single-unit and packaged-unit barcodes for this part.")
+                with db.begin_nested():
+                    statuses = [save_label(db, actor, code, name, description, part, pieces)
+                                for _, code, name, description, part, pieces in labels]
+                created += statuses.count("created")
+                updated += statuses.count("updated")
+                unchanged += statuses.count("unchanged")
+            except ApiError as exc:
+                skipped += len(labels)
+                for label in labels:
+                    if len(errors) < 50:
+                        errors.append({"row": label[0], "message": exc.detail})
         if header is None:
             raise ApiError(400, "The spreadsheet is empty.")
     finally:
@@ -463,8 +554,18 @@ def import_products(db, actor, content):
     return summary
 
 
-def find_location(db, barcode):
-    return db.scalar(select(Location).where(func.lower(Location.barcode) == barcode.casefold()))
+def numeric_bay(code):
+    return code.isascii() and code.isdigit() and len(code) <= 4
+
+
+def find_location(db, barcode, area=None):
+    query = select(Location).where(func.lower(Location.barcode) == barcode.casefold())
+    if area and numeric_bay(barcode):
+        query = query.where(Location.area == area)
+    matches = db.scalars(query.limit(2)).all()
+    if len(matches) > 1:
+        raise ApiError(422, "This bay number exists in multiple areas. Select the warehouse area first.")
+    return matches[0] if matches else None
 
 
 def _product_map(db, part_numbers):
@@ -510,7 +611,7 @@ def location_payload(db, location, created=False, warning=None):
 def scan_location(db, actor, barcode, area):
     barcode = clean_barcode(barcode)
     area = clean_area(area, required=False)
-    location = find_location(db, barcode)
+    location = find_location(db, barcode, area)
     if location:
         warning = None
         if area and area != location.area:
@@ -520,14 +621,14 @@ def scan_location(db, actor, barcode, area):
         raise ApiError(422, "This barcode is not registered. Choose the warehouse area and scan it again to register the location.")
     spec = AREAS[area]
     location = Location(id=str(uuid4()), barcode=barcode, area=area, kind=spec["kind"], created_by=actor.id, created_at=now())
-    db.add(location)
     try:
-        db.flush()
+        with db.begin_nested():
+            db.add(location)
+            db.flush()
     except IntegrityError as exc:
-        db.rollback()
         if integrity_kind(exc) != "barcode":
             raise ApiError(409, "Could not register that barcode. Scan it again.")
-        location = find_location(db, barcode)
+        location = find_location(db, barcode, area)
         if location is None:
             raise ApiError(409, "Could not register that barcode. Scan it again.")
         return location_payload(db, location, created=False)
@@ -678,10 +779,51 @@ def show_expected_for(actor, count_list):
     return actor.role == "admin" or not count_list.hide_expected
 
 
+def _scan_histories(db, actor, count_list):
+    histories = {}
+    scans = db.execute(select(BayScan, CountEntry.part_number, Location.barcode, Location.area, User.display_name)
+        .join(CountEntry, BayScan.entry_id == CountEntry.id)
+        .join(Location, CountEntry.location_id == Location.id)
+        .outerjoin(User, BayScan.user_id == User.id)
+        .where(CountEntry.count_list_id == count_list.id, CountEntry.status == "submitted")
+        .order_by(BayScan.scanned_at, BayScan.id))
+    for scan, part, bay, area, name in scans:
+        histories.setdefault(part, []).append({
+            **({"counter_name": name or "Former employee"} if actor.role == "admin" else {}),
+            "id": scan.id, "code": scan.code, "bay": bay, "area": AREAS[area]["label"],
+            "pieces": scan.pieces, "packages": scan.packages, "version": scan.version,
+            "scanned_at": iso(scan.scanned_at), "editable": scan.user_id == actor.id and count_list.status == "open",
+        })
+    return histories
+
+
 def progress_payload(db, actor, count_list):
     items, entries, locations, sessions = _load_count_context(db, count_list)
     summarized, totals = summarize_parts(items, entries, locations, sessions)
+    locked = {item.part_number: item for item in items if item.locked}
+    names = {}
+    if locked and actor.role == "admin":
+        ids = {item.locked_by for item in locked.values() if item.locked_by}
+        names = {user.id: user.display_name for user in db.scalars(select(User).where(User.id.in_(ids)))}
     show_expected = show_expected_for(actor, count_list)
+    visible = [_visible_item(item, show_expected) for item in summarized]
+    parts = [item["part_number"] for item in visible]
+    products = db.scalars(select(Product).options(selectinload(Product.barcodes)).where(Product.part_number.in_(parts)))
+    catalog = {p.part_number: p for p in products}
+    for item in visible:
+        product = catalog.get(item["part_number"])
+        if product:
+            item["product_name"] = product.product_name
+            item["barcodes"] = [barcode_payload(label) for label in product.barcodes]
+    histories = _scan_histories(db, actor, count_list)
+    for row in visible:
+        row["scans"] = histories.get(row["part_number"], [])
+        match = locked.get(row["part_number"])
+        if match:
+            row["locked_at"] = iso(match.locked_at)
+            row["can_unlock"] = _can_unlock(actor, count_list, match)
+            if actor.role == "admin":
+                row["locked_by_name"] = names.get(match.locked_by)
     if not show_expected:
         totals = {"parts": totals["parts"], "counted": totals["counted"], "uncounted": totals["uncounted"]}
     recounts = db.scalars(select(RecountRequest).where(RecountRequest.count_list_id == count_list.id).order_by(RecountRequest.created_at.desc())).all()
@@ -689,6 +831,7 @@ def progress_payload(db, actor, count_list):
         "id": count_list.id,
         "name": count_list.name,
         "status": count_list.status,
+        "folder_id": count_list.folder_id,
         "hide_expected": count_list.hide_expected,
         "show_expected": show_expected,
         "created_at": iso(count_list.created_at),
@@ -696,7 +839,7 @@ def progress_payload(db, actor, count_list):
         "reviewed_at": iso(count_list.reviewed_at),
         "approved_at": iso(count_list.approved_at),
         "totals": totals,
-        "items": [_visible_item(item, show_expected) for item in summarized],
+        "items": visible,
         "sessions": [{
             "id": session.id,
             "team_name": session.team_name,
@@ -737,6 +880,80 @@ def _employee_can_read(actor, count_list):
         raise ApiError(403, "This count list is not open for counting.")
 
 
+def count_folders(db):
+    return [{"id": folder.id, "name": folder.name}
+            for folder in db.scalars(select(CountFolder).order_by(CountFolder.name_key))]
+
+
+def create_folder(db, actor, name):
+    name = clean_text(name, "folder name", 80, required=True)
+    if name.casefold() in {"all folders", "unfiled"}:
+        raise ApiError(422, "Choose a different folder name.")
+    folder = CountFolder(id=str(uuid4()), name=name, name_key=name.casefold())
+    try:
+        with db.begin_nested():
+            db.add(folder)
+            db.flush()
+    except IntegrityError as exc:
+        raise ApiError(409, "A folder with this name already exists.") from exc
+    record_audit(db, actor, "folder.create", "count_folder", folder.id, f"Created folder {name}.")
+    return {"id": folder.id, "name": name}
+
+
+def _check_folder(db, folder_id):
+    if folder_id is not None and not db.get(CountFolder, folder_id):
+        raise ApiError(404, "Count folder not found.")
+    return folder_id
+
+
+def move_list(db, actor, list_id, folder_id):
+    count_list = _lock_list(db, list_id)
+    previous = count_list.folder_id
+    count_list.folder_id = _check_folder(db, folder_id)
+    record_audit(db, actor, "count_list.move", "count_list", list_id, f"Moved {count_list.name}.",
+                 before={"folder_id": previous}, after={"folder_id": folder_id})
+    db.flush()
+    return {"folder_id": folder_id}
+
+
+def master_count(db, folder):
+    # Aggregate bays before joining to list items so each expected quantity occurs once.
+    totals = (select(CountEntry.count_list_id, CountEntry.part_number,
+                     func.sum(CountEntry.quantity).label("actual"))
+              .where(CountEntry.status == "submitted")
+              .group_by(CountEntry.count_list_id, CountEntry.part_number).subquery())
+    query = (select(CountListItem, CountList, Product.product_name, CountFolder.name, totals.c.actual)
+             .select_from(CountListItem)
+             .join(CountList, CountList.id == CountListItem.count_list_id)
+             .outerjoin(CountFolder, CountFolder.id == CountList.folder_id)
+             .outerjoin(Product, Product.part_number == CountListItem.part_number)
+             .outerjoin(totals, (totals.c.count_list_id == CountList.id) &
+                        (totals.c.part_number == CountListItem.part_number))
+             .order_by(CountListItem.part_number, CountList.created_at.desc()))
+    if folder != "all":
+        folder_id = None if folder == "unfiled" else _check_folder(db, folder)
+        query = query.where(CountList.folder_id == folder_id)
+    parts = {}
+    for item, count_list, product, folder_name, actual in db.execute(query):
+        row = parts.setdefault(item.part_number, {
+            "part_number": item.part_number, "product_name": product or "", "description": item.description,
+            "expected_qty": 0, "actual_qty": 0, "counted": 0, "sources": [],
+        })
+        row["expected_qty"] += item.expected_qty
+        row["actual_qty"] += actual or 0
+        row["counted"] += int(actual is not None)
+        row["sources"].append({"id": count_list.id, "name": count_list.name, "status": count_list.status,
+                               "folder": folder_name or "Unfiled", "expected_qty": item.expected_qty,
+                               "actual_qty": actual})
+    for row in parts.values():
+        row["barcodes"] = []
+    if parts:
+        for label in db.scalars(select(ProductBarcode).where(ProductBarcode.part_number.in_(parts))
+                                .order_by(ProductBarcode.barcode)):
+            parts[label.part_number]["barcodes"].append(barcode_payload(label))
+    return list(parts.values())
+
+
 def list_count_lists(db, actor, scope):
     stmt = select(CountList).order_by(CountList.created_at.desc())
     if actor.role != "admin" or scope == "available":
@@ -748,6 +965,8 @@ def list_count_lists(db, actor, scope):
     lists = db.scalars(stmt).all()
     if not lists:
         return []
+    folders = {folder.id: folder.name for folder in db.scalars(
+        select(CountFolder).where(CountFolder.id.in_({row.folder_id for row in lists if row.folder_id})))}
     ids = [count_list.id for count_list in lists]
     item_rows = db.execute(select(CountListItem.count_list_id, func.count()).where(CountListItem.count_list_id.in_(ids)).group_by(CountListItem.count_list_id)).all()
     counted_rows = db.execute(
@@ -763,6 +982,8 @@ def list_count_lists(db, actor, scope):
         "name": count_list.name,
         "status": count_list.status,
         "hide_expected": count_list.hide_expected if actor.role == "admin" else count_list.hide_expected,
+        "folder_id": count_list.folder_id,
+        "folder_name": folders.get(count_list.folder_id, "Unfiled"),
         "part_count": part_counts.get(count_list.id, 0),
         "counted_count": counted_counts.get(count_list.id, 0),
         "created_at": iso(count_list.created_at),
@@ -773,10 +994,12 @@ def list_count_lists(db, actor, scope):
 def get_count_list(db, actor, list_id):
     count_list = _require_list(db, list_id)
     _employee_can_read(actor, count_list)
-    return progress_payload(db, actor, count_list)
+    result = progress_payload(db, actor, count_list)
+    result["counter_id"] = actor.id
+    return result
 
 
-def create_count_list(db, actor, name, hide_expected, part_numbers, family, product_type):
+def create_count_list(db, actor, name, hide_expected, part_numbers, family, product_type, folder_id=None):
     name = clean_text(name, "a count list name", 120, required=True)
     family = clean_text(family or "", "a product family", 120)
     product_type = clean_text(product_type or "", "a product type", 120)
@@ -808,7 +1031,7 @@ def create_count_list(db, actor, name, hide_expected, part_numbers, family, prod
     if len(ordered) > 5000:
         raise ApiError(400, "This selection has {} products. A count list can hold 5000. Narrow the family, type, or part list.".format(len(ordered)))
     count_list = CountList(
-        id=str(uuid4()), name=name, status="draft", hide_expected=bool(hide_expected),
+        id=str(uuid4()), name=name, folder_id=_check_folder(db, folder_id), status="draft", hide_expected=bool(hide_expected),
         created_by=actor.id, created_at=now(),
     )
     db.add(count_list)
@@ -877,14 +1100,26 @@ def lock_count_item(db, actor, list_id, part_number):
     return progress_payload(db, actor, count_list)
 
 
+def _can_unlock(actor, count_list, item):
+    if actor.role == "admin":
+        return count_list.status != "approved"
+    return count_list.status == "open" and item.locked_by == actor.id
+
+
 def unlock_count_item(db, actor, list_id, part_number):
     count_list = _lock_list(db, list_id)
+    _employee_can_read(actor, count_list)
     if count_list.status == "approved":
         raise ApiError(400, "This count list is approved and cannot be changed.")
     item = _list_item(db, count_list, part_number)
+    if not _can_unlock(actor, count_list, item):
+        raise ApiError(403, "You can only unlock parts you locked yourself.")
     if item.locked:
+        before = {"part_number": item.part_number, "expected_qty": item.expected_qty,
+                  "locked_at": iso(item.locked_at), "locked_by": item.locked_by}
         _clear_item_lock(item)
-        record_audit(db, actor, "count_list.unlock", "count_list", count_list.id, "Unlocked {} on {}.".format(item.part_number, count_list.name))
+        record_audit(db, actor, "count_list.unlock", "count_list", count_list.id,
+                     "Unlocked {} on {}.".format(item.part_number, count_list.name), before=before)
     return progress_payload(db, actor, count_list)
 
 
@@ -1084,8 +1319,180 @@ def _replay(receipt, actor, count_list_id, digest):
     return payload
 
 
+def restore_scan_history(db):
+    """Recover pre-history scans from receipts without adding to stock totals."""
+    missing = db.execute(select(CountEntry, Location.barcode, CountSession.started_by)
+        .join(Location, Location.id == CountEntry.location_id)
+        .join(CountSession, CountSession.id == CountEntry.session_id)
+        .where(CountSession.team_key.startswith("scan:"), CountEntry.status == "submitted",
+               ~select(BayScan.id).where(BayScan.entry_id == CountEntry.id).exists())).all()
+    for entry, bay, user_id in missing:
+        first = db.get(SubmissionReceipt, entry.idempotency_key)
+        if not first:
+            continue
+        receipts = db.scalars(select(SubmissionReceipt).where(
+            SubmissionReceipt.user_id == user_id, SubmissionReceipt.count_list_id == entry.count_list_id,
+            SubmissionReceipt.created_at >= first.created_at, SubmissionReceipt.created_at <= entry.submitted_at
+        ).order_by(SubmissionReceipt.created_at))
+        history = []
+        for receipt in receipts:
+            data = load_json(receipt.response_json, {})
+            if data.get("bay") == bay and data.get("part_number") == entry.part_number:
+                history.append(BayScan(id=str(uuid4()), entry_id=entry.id, user_id=user_id, code="",
+                                       pieces=data["pieces"], scanned_at=receipt.created_at))
+        if sum(scan.pieces for scan in history) == entry.quantity:
+            db.add_all(history)
+
+
+def edit_scan(db, actor, list_id, scan_id, packages, version):
+    count_list = _lock_list(db, list_id)
+    admin_removal = packages is None and actor.role == "admin"
+    if count_list.status != "open" and not (admin_removal and count_list.status == "review"):
+        raise ApiError(409, "This list is no longer open for counting.")
+    scan = db.get(BayScan, scan_id)
+    entry = db.get(CountEntry, scan.entry_id) if scan else None
+    if not entry or entry.count_list_id != list_id or entry.status != "submitted":
+        raise ApiError(404, "This scan is no longer on the list.")
+    if scan.user_id != actor.id and not admin_removal:
+        raise ApiError(403, "You can only edit your own scans.")
+    if _list_item(db, count_list, entry.part_number).locked:
+        raise ApiError(409, "This part is locked.")
+    if version != scan.version:
+        raise ApiError(409, "This scan has changed. Refresh the list and check the quantity.")
+    if packages is None:
+        location = db.get(Location, entry.location_id)
+        removed = scan.packages * scan.pieces
+        remaining = entry.quantity - removed
+        if remaining < 0:
+            raise ApiError(409, "The scan exceeds the recorded quantity. Check this bay.")
+        if remaining:
+            entry.quantity = remaining
+            db.delete(scan)
+        else:
+            # Keep the original line for reconciliation, freeing the bay for a rescan.
+            entry.status = "voided"
+        result = {"scan_id": scan.id, "part_number": entry.part_number, "area": location.area,
+                  "bay": location.barcode, "quantity": remaining}
+        record_audit(db, actor, "count.scan.remove", "count_list", list_id,
+                     f"Removed {scan.packages} × {scan.pieces} of {entry.part_number} at {location.area} bay {location.barcode}.",
+                     before={"counter_id": scan.user_id, "packages": scan.packages, "pieces": scan.pieces, "code": scan.code,
+                             "scanned_at": iso(scan.scanned_at)}, after=result)
+        db.flush()
+        return result
+    previous = scan.packages
+    quantity = entry.quantity + (packages - previous) * scan.pieces
+    if quantity > 1_000_000:
+        raise ApiError(422, "Quantity exceeds the limit for this bay.")
+    entry.quantity = quantity
+    scan.packages = packages
+    scan.version += 1
+    bay = db.get(Location, entry.location_id).barcode
+    result = {"scan_id": scan.id, "part_number": entry.part_number, "bay": bay,
+              "packages": packages, "pieces": scan.pieces, "quantity": quantity}
+    record_audit(db, actor, "count.scan.edit", "count_list", list_id,
+                 f"Changed {entry.part_number} at {bay} from {previous} to {packages} × {scan.pieces}.",
+                 before={"packages": previous}, after=result)
+    db.flush()
+    return result
+
+
+def scan_count_item(db, actor, list_id, area, bay, code, key, mode="product", expected_part=None, expected_pieces=None):
+    area = clean_area(area, required=True)
+    code = clean_barcode(code)
+    bay = clean_barcode(bay) if bay else ""
+    key = clean_idempotency_key(key)
+    fields = {"area": area, "bay": bay, "code": code}
+    if expected_part is not None or expected_pieces is not None:
+        fields.update(part_number=expected_part, pieces=expected_pieces)
+    if mode != "product":
+        fields["mode"] = mode
+    digest = body_hash(fields)
+    # Serialize increments with review, recount and other scans of this list.
+    count_list = _lock_list(db, list_id)
+    receipt = db.get(SubmissionReceipt, key)
+    if receipt:
+        return _replay(receipt, actor, list_id, digest)
+    if count_list.status != "open":
+        raise ApiError(409, "This list is no longer open for counting.")
+    label = db.get(ProductBarcode, code)
+    product = db.get(Product, label.part_number) if label else None
+    if not label and PART_RE.fullmatch(code):
+        product = find_product(db, code)
+    if mode != "product":
+        known = find_location(db, code, area)
+        if product and (known or mode == "bay"):
+            raise ApiError(422, "This code matches a product. Check the bay number or enter the product manually.")
+        new_bay = not product and numeric_bay(code)
+        if known or mode == "bay" or new_bay:
+            if known is None:
+                scan_location(db, actor, code, area)
+                known = find_location(db, code, area)
+            if not known or known.area != area:
+                raise ApiError(422, "That bay belongs to a different warehouse area. Select its area first.")
+            result = {"switched": True, "bay": known.barcode, "area": known.area}
+            db.add(SubmissionReceipt(idempotency_key=key, user_id=actor.id, count_list_id=list_id,
+                                     body_hash=digest, response_json=dump_json(result), created_at=now()))
+            db.flush()
+            return result
+    location = find_location(db, bay, area) if bay else None
+    if not location or location.area != area:
+        raise ApiError(422, "Scan a bay registered in the selected area.")
+    item = None if not product else db.scalar(select(CountListItem).where(
+        CountListItem.count_list_id == list_id, CountListItem.part_number == product.part_number))
+    if not item:
+        raise ApiError(422, "That barcode or part number is not on this list.")
+    if item.locked:
+        raise ApiError(409, "This part is locked. The original counter or an administrator can unlock it.")
+    part, pieces = product.part_number, label.pieces if label else 1
+    if ((expected_part is not None and expected_part != part) or
+            (expected_pieces is not None and expected_pieces != pieces)):
+        raise ApiError(409, "The product or pack size changed. Verify the label before counting again.")
+    kind = AREAS[area]["storage"]
+    pallet = "Bay scan" if kind == "pallet" else ""
+    marker = dedupe_key(list_id, location.id, part, kind, pallet)
+    session_key = "scan:" + actor.id
+    entry = db.scalar(select(CountEntry).where(CountEntry.dedupe_key == marker, CountEntry.status == "submitted"))
+    stamp = now()
+    if entry:
+        if db.get(CountSession, entry.session_id).team_key != session_key:
+            raise ApiError(409, "Another counter already recorded this part at this bay. Check the count before continuing.")
+        entry.quantity += pieces
+        entry.submitted_at = stamp
+    else:
+        session = db.scalar(select(CountSession).where(CountSession.count_list_id == list_id,
+                                                       CountSession.team_key == session_key))
+        if not session:
+            name = (actor.display_name or actor.username)[:60]
+            session = CountSession(id=str(uuid4()), count_list_id=list_id, team_key=session_key,
+                                   team_name=name, member_one=name, member_two="", started_by=actor.id, created_at=stamp)
+            db.add(session)
+            db.flush()
+        for missing in db.scalars(select(CountEntry).where(CountEntry.count_list_id == list_id,
+                CountEntry.part_number == part, CountEntry.status == "submitted", CountEntry.kind == "unfound")):
+            missing.status = "voided"
+        entry = CountEntry(id=str(uuid4()), count_list_id=list_id, session_id=session.id, location_id=location.id,
+                           part_number=part, kind=kind, pallet_key=pallet, quantity=pieces, dedupe_key=marker,
+                           status="submitted", idempotency_key=key, submitted_at=stamp)
+        db.add(entry)
+    if entry.quantity > 1_000_000:
+        raise ApiError(422, "Quantity exceeds the limit for this bay.")
+    db.flush()
+    scan = BayScan(id=str(uuid4()), entry_id=entry.id, user_id=actor.id, code=code,
+                   pieces=pieces, scanned_at=stamp)
+    db.add(scan)
+    result = {"scan_id": scan.id, "part_number": part, "pieces": pieces, "bay": location.barcode, "quantity": entry.quantity}
+    db.add(SubmissionReceipt(idempotency_key=key, user_id=actor.id, count_list_id=list_id,
+                             body_hash=digest, response_json=dump_json(result), created_at=stamp))
+    record_audit(db, actor, "count.scan", "count_list", list_id,
+                 f"Scanned {pieces} of {part} at {area} {bay}.", after=result)
+    db.flush()
+    return result
+
+
 def submit_entries(db, actor, list_id, team, first, second, idempotency, location_barcode, lines):
     team = normalize_team(team)
+    if team_key(team).startswith("scan:"):
+        raise ApiError(422, "Choose a different team name.")
     first, second = distinct_pair(member_name(first, "the first team member"), member_name(second, "the second team member"))
     idempotency = clean_idempotency_key(idempotency)
     if not lines:
@@ -1137,6 +1544,8 @@ def submit_entries(db, actor, list_id, team, first, second, idempotency, locatio
     for line in normalized:
         if line["part_number"] not in items:
             raise ApiError(400, "{} is not on this count list.".format(line["part_number"]))
+        if items[line["part_number"]].locked:
+            raise ApiError(409, "{} is locked. The original counter or an administrator can unlock it.".format(line["part_number"]))
     location = None
     if barcode:
         location = find_location(db, barcode)
@@ -1197,8 +1606,6 @@ def submit_entries(db, actor, list_id, team, first, second, idempotency, locatio
         )
         db.add(entry)
         created_entries.append(entry)
-        if items[line["part_number"]].locked:
-            _clear_item_lock(items[line["part_number"]])
     response = {
         "replayed": False,
         "count_list_id": count_list.id,
@@ -1258,7 +1665,7 @@ def export_count(db, actor, list_id):
     summary.append(["Expected quantities hidden from counters", "Yes" if count_list.hide_expected else "No"])
     summary.append(["Generated", iso(now())])
     summary.append([])
-    headers = ["Part number", "Description", "Product family", "Product type", "Expected quantity", "Counted quantity", "Variance", "Locations", "Teams", "Line status", "Locked"]
+    headers = ["Part number", "Description", "Product family", "Product type", "Expected quantity", "Counted quantity", "Variance", "Locations", "Teams", "Line status", "Locked", "Matched at (UTC)", "Locked by"]
     summary.append(headers)
     for cell in summary[6]:
         cell.font = header_font
@@ -1274,9 +1681,9 @@ def export_count(db, actor, list_id):
             item["variance"] if item["counted"] else None,
             location_text, ", ".join(item["teams"]),
             "Counted" if item["counted"] else "Not counted",
-            "Yes" if item.get("locked") else "No",
+            "Yes" if item.get("locked") else "No", item.get("locked_at"), item.get("locked_by_name"),
         ])
-    for index, width in enumerate([18, 36, 20, 20, 20, 20, 14, 40, 24, 16, 12], start=1):
+    for index, width in enumerate([18, 36, 20, 20, 20, 20, 14, 40, 24, 16, 12, 34, 32], start=1):
         summary.column_dimensions[get_column_letter(index)].width = width
     summary.freeze_panes = "A7"
     summary.auto_filter.ref = "A6:K{}".format(max(6, 6 + len(progress["items"])))
@@ -1297,7 +1704,7 @@ def export_count(db, actor, list_id):
             entry.pallet_key,
             entry.quantity,
             session.team_name if session else "",
-            "{} & {}".format(session.member_one, session.member_two) if session else "",
+            " & ".join(filter(None, (session.member_one, session.member_two))) if session else "",
             entry.status,
             iso(entry.submitted_at),
         ])

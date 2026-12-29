@@ -2,6 +2,7 @@ export type LibraryEntry = { id: string; title: string; category: string; keywor
 
 export const libraryEntries: LibraryEntry[] = [
   { id: 'library', title: 'Library', category: 'Help', keywords: ['documentation', 'search', 'offline', 'guides'] },
+  { id: 'chatbot', title: 'Chatbot', category: 'Help', keywords: ['chat', 'assistant', 'message', 'placeholder'] },
   { id: 'connect-pwa', title: 'Connect PWA', category: 'Phone access', keywords: ['qr', 'pwa', 'install', 'tailscale', 'https', '48734'] },
   { id: 'freight-pictures', title: 'Freight Pictures', category: 'Shipping & warehouse', keywords: ['photos', 'pallet', '48731', 'upload', 'batch'] },
   { id: 'palletvision-collector', title: 'PalletVision Data Collector', category: 'Data collection', keywords: ['video', 'training', '48732', 'ffmpeg'] },
@@ -10,6 +11,7 @@ export const libraryEntries: LibraryEntry[] = [
   { id: 'inventory', title: 'Inventory Management', category: 'Shipping & warehouse', keywords: ['warehouse', 'barcode', 'count', 'postgres', 'ap+', 'pallet', 'WH1', 'WH2'] },
   { id: 'uline-raffle', title: 'Uline Raffle', category: 'Everyday essentials', keywords: ['raffle', 'names', 'winner'] },
   { id: 'counter', title: 'Counter', category: 'Everyday essentials', keywords: ['tally', 'count'] },
+  { id: 'request-tool', title: 'Request a tool', category: 'Help', keywords: ['developer', 'suggestion', 'email', 'contact'] },
   { id: 'administration', title: 'Administration', category: 'Host computer', keywords: ['admin', 'postgres', 'backup', 'cloudflare', 'employees', 'audit'] }
 ];
 

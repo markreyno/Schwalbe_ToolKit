@@ -23,7 +23,7 @@ function toolActive(pathname: string, tool: Tool) {
 }
 
 export function AppSidebar() {
-  const { collapsed, toggleCollapsed } = useSidebar();
+  const { collapsed, toggleCollapsed, setCollapsed } = useSidebar();
   const { pathname } = useLocation();
   const hubListId = useId();
   const [hubOpen, setHubOpen] = useState(() => isHubPath(pathname));
@@ -40,6 +40,7 @@ export function AppSidebar() {
 
   useEffect(() => {
     if (isHubPath(pathname)) setHubOpen(true);
+    if (window.matchMedia('(max-width: 650px)').matches) setCollapsed(true);
   }, [pathname]);
 
   const overviewActive = pathname === '/';

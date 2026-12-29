@@ -25,7 +25,7 @@ test('cancel upload removes partial files and releases the batch lock immediatel
     await app.evaluate(({ dialog }, storagePath) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [storagePath] })) as any;
     }, storage);
-    await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Freight Pictures', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+    await page.locator('.app-sidebar').getByRole('link', { name: 'Freight Pictures' }).click();
     await page.getByRole('button', { name: 'Choose folder', exact: true }).click();
     await page.getByLabel('Company', { exact: true }).fill('Cancel Test Co');
     await page.getByLabel('Date shipped').fill('2026-10-16');
@@ -111,7 +111,7 @@ test('batch lock expires after FREIGHT_BATCH_TTL_MS', async ({ request }) => {
     await app.evaluate(({ dialog }, storagePath) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [storagePath] })) as any;
     }, storage);
-    await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Freight Pictures', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+    await page.locator('.app-sidebar').getByRole('link', { name: 'Freight Pictures' }).click();
     await page.getByRole('button', { name: 'Choose folder', exact: true }).click();
     await page.getByLabel('Company', { exact: true }).fill('TTL Test Co');
     await page.getByLabel('Date shipped').fill('2026-10-16');

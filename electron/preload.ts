@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ToolkitAPI } from '../shared/protocol';
 const api: ToolkitAPI = {
+  overview: () => ipcRenderer.invoke('toolkit:overview'),
+  openToolRequest: (subject, body) => ipcRenderer.invoke('toolkit:request-email', subject, body),
   inventorySession: () => ipcRenderer.invoke('toolkit:inventory-session'),
   freight: (action, data) => ipcRenderer.invoke('toolkit:freight', action, data),
   palletvision: (action, data) => ipcRenderer.invoke('toolkit:palletvision', action, data),
@@ -8,6 +10,8 @@ const api: ToolkitAPI = {
   pickerWater: (action, data) => ipcRenderer.invoke('toolkit:picker-water', action, data),
   updates: action => ipcRenderer.invoke('toolkit:updates', action),
   remoteAccess: (action, data) => ipcRenderer.invoke('toolkit:remote-access', action, data),
+  startup: options => ipcRenderer.invoke('toolkit:startup', options),
+  serverSetup: action => ipcRenderer.invoke('toolkit:server-setup', action),
   admin: (action, data) => ipcRenderer.invoke('toolkit:admin', action, data),
   onRemoteAccessState: callback => {
     const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => callback(state);

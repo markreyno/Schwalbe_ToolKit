@@ -71,8 +71,16 @@ class LooseStock(Base):
     __table_args__ = (UniqueConstraint("location_id", "part_number", name="uq_loose_location_part"),)
 
 
+class CountFolder(Base):
+    __tablename__ = "count_folders"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    name_key: Mapped[str] = mapped_column(String(240), unique=True)
+
+
 class CountList(Base):
     __tablename__ = "count_lists"
+    folder_id: Mapped[Optional[str]] = mapped_column(ForeignKey("count_folders.id"), nullable=True)
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     status: Mapped[str] = mapped_column(String(20), index=True)
@@ -132,6 +140,18 @@ class CountEntry(Base):
     )
 
 
+class BayScan(Base):
+    __tablename__ = "bay_scans"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entry_id: Mapped[str] = mapped_column(ForeignKey("count_entries.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(String(36))
+    code: Mapped[str] = mapped_column(String(80))
+    pieces: Mapped[int] = mapped_column(Integer)
+    packages: Mapped[int] = mapped_column(Integer, default=1)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SubmissionReceipt(Base):
     __tablename__ = "submission_receipts"
     idempotency_key: Mapped[str] = mapped_column(String(80), primary_key=True)
@@ -154,7 +174,7 @@ class RecountRequest(Base):
 
 
 class AuditEvent(Base):
-    __tablename__ = "audit_events"
+    __tablename__ = "inventory_audit_events"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     actor_id: Mapped[str] = mapped_column(String(36))
@@ -168,4 +188,10 @@ class AuditEvent(Base):
     after_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
-Index("uq_locations_barcode_ci", func.lower(Location.barcode), unique=True)
+# Short numeric bays repeat in each warehouse area. Other labels remain globally unique.
+area_bay_index = Index("uq_locations_area_barcode_ci", Location.area, func.lower(Location.barcode), unique=True)
+global_label_index = Index(
+    "uq_locations_barcode_label_ci", func.lower(Location.barcode), unique=True,
+    postgresql_where=text("barcode !~ '^[0-9]{1,4}$'"),
+    sqlite_where=text("length(barcode) > 4 OR barcode GLOB '*[^0-9]*'"),
+)

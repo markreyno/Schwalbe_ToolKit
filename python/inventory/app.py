@@ -11,14 +11,17 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response as StarletteResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import event, inspect, text
+from sqlalchemy import event, inspect, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
 
+from sqlalchemy.schema import CreateIndex
+
 from inventory import service
 from inventory.errors import ApiError
-from inventory.models import Base, User
+from inventory.models import AuditEvent, Base, User, area_bay_index, global_label_index
 from inventory.security import make_token, read_user_id
 from inventory.settings import Settings
 
@@ -27,13 +30,6 @@ class LoginIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str
     password: str
-
-
-class HubSessionIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    email: str
-    role: Literal["admin", "employee"]
-    display_name: str = ""
 
 
 class UserIn(BaseModel):
@@ -54,23 +50,30 @@ class UserPatch(BaseModel):
 
 class ProductLabelIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    barcode: str
+    single_barcode: str
+    package_barcode: str
     product_name: str
     description: str
     part_number: str
-    pieces: int = Field(strict=True, ge=1, le=10_000_000)
+    pieces: int = Field(strict=True, ge=2, le=10_000_000)
 
 
-class ProductIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    part_number: str
-    description: str = ""
+class ProductIn(ProductLabelIn):
     product_family: str = ""
     product_type: str = ""
     expected_qty: int = 0
 
 
+class BarcodeChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    original: Optional[str] = None
+    original_pieces: Optional[int] = None
+    barcode: str
+    pieces: int = Field(strict=True, ge=1, le=10_000_000)
+
+
 class ProductPatch(BaseModel):
+    barcode_changes: list[BarcodeChange] = Field(default_factory=list)
     product_name: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
     part_number: str
@@ -99,13 +102,46 @@ class LooseIn(BaseModel):
     quantity: int
 
 
+class FolderIn(BaseModel):
+    name: str
+
+
+class MoveListIn(BaseModel):
+    folder_id: Optional[str]
+
+
 class CountListIn(BaseModel):
+    folder_id: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
     name: str
     hide_expected: bool = False
     part_numbers: list[str] = Field(default_factory=list)
     product_family: str = ""
     product_type: str = ""
+
+
+class ScanEditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    packages: int = Field(ge=1, le=1_000_000)
+    version: int = Field(ge=1)
+
+
+class ScanRemoveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal["remove"]
+    version: int = Field(ge=1)
+
+
+class BayScanIn(BaseModel):
+    counter_id: Optional[str] = None
+    part_number: Optional[str] = None
+    pieces: Optional[int] = None
+    model_config = ConfigDict(extra="forbid")
+    area: str
+    bay: str
+    mode: Literal["auto", "product", "bay"] = "product"
+    code: str
+    idempotency_key: str
 
 
 class CountLineIn(BaseModel):
@@ -176,14 +212,36 @@ def _enable_sqlite_fk(engine):
         cursor.close()
 
 
-def create_app(settings, engine=None):
+def _preserve_inventory_audit(engine):
+    # Older standalone databases used the same name as the website's admin log.
+    # Never rename or copy the website table, which has a different schema.
+    with engine.begin() as conn:
+        schema = inspect(conn)
+        if schema.has_table("inventory_audit_events") or not schema.has_table("audit_events"):
+            return
+        columns = {column["name"] for column in schema.get_columns("audit_events")}
+        if "actor_email" not in columns and set(AuditEvent.__table__.columns.keys()) <= columns:
+            conn.execute(text("ALTER TABLE audit_events RENAME TO inventory_audit_events"))
+
+
+def create_app(settings, engine=None, *, standalone=False):
     if engine is None:
         from sqlalchemy import create_engine
         if not settings.database_url.startswith("postgresql+psycopg://"):
             raise RuntimeError("DATABASE_URL must be a PostgreSQL connection string for the shared inventory database.")
         engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
     _enable_sqlite_fk(engine)
+    _preserve_inventory_audit(engine)
     Base.metadata.create_all(engine)
+    if "folder_id" not in {col["name"] for col in inspect(engine).get_columns("count_lists")}:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE count_lists ADD COLUMN folder_id VARCHAR(36) REFERENCES count_folders(id)"))
+    # create_all skips indexes on existing tables. Install both narrower constraints
+    # before retiring the old global index, keeping existing location IDs intact.
+    with engine.begin() as conn:
+        conn.execute(CreateIndex(area_bay_index, if_not_exists=True))
+        conn.execute(CreateIndex(global_label_index, if_not_exists=True))
+        conn.execute(text("DROP INDEX IF EXISTS uq_locations_barcode_ci"))
     if "product_name" not in {col["name"] for col in inspect(engine).get_columns("products")}:
         with engine.begin() as conn:
             conn.execute(text("ALTER TABLE products ADD COLUMN product_name VARCHAR(160) NOT NULL DEFAULT ''"))
@@ -202,7 +260,11 @@ def create_app(settings, engine=None):
         db.info["iterations"] = settings.iterations
         return db
 
-    service.seed_admin(open_session, settings)
+    with session_factory.begin() as db:
+        service.restore_scan_history(db)
+
+    if standalone:
+        service.seed_admin(open_session, settings)
     app = FastAPI(title="Schwalbe Inventory", version="1.0.0")
     app.state.settings = settings
     app.state.engine = engine
@@ -241,12 +303,32 @@ def create_app(settings, engine=None):
             db.close()
 
     def current_user(request: Request, db=Depends(get_db), authorization: Optional[str] = Header(default=None)):
+        if not standalone and request.headers.get("x-inventory-key"):
+            from urllib.parse import unquote
+            key = getattr(app.state, "web_key", "")
+            if (not key or not request.client or request.client.host != "127.0.0.1"
+                    or request.headers.get("origin")
+                    or not secrets.compare_digest(key.encode(), request.headers["x-inventory-key"].encode())):
+                raise ApiError(403, "Invalid website connection.")
+            # Only the website supplies the authenticated identity and current role.
+            identity = hashlib.sha256(request.headers["x-inventory-subject"].encode()).hexdigest()[:32]
+            role = request.headers["x-inventory-role"]
+            name = unquote(request.headers["x-inventory-name"])[:80]
+            user = service.ensure_hub_user(db, f"emp-{identity}@localhost", role, settings, name)
+            user.role = role
+            user.display_name = name
+            return user
         if not authorization or not authorization.lower().startswith("bearer "):
             raise ApiError(401, "Sign in again.")
         user_id = read_user_id(authorization.split(" ", 1)[1].strip(), request.app.state.settings.secret)
         user = db.get(User, user_id)
         if user is None or not user.active:
             raise ApiError(401, "Sign in again.")
+        if not standalone:
+            key = getattr(app.state, "desktop_key", "")
+            identity = hashlib.sha256(key.encode()).hexdigest()[:24]
+            if not key or user.username != f"desktop-admin-{identity}":
+                raise ApiError(401, "Sign in through the toolkit.")
         return user
 
     def admin_user(user: User = Depends(current_user)):
@@ -271,8 +353,13 @@ def create_app(settings, engine=None):
 
     @app.get("/api/health")
     def health(request: Request):
-        with request.app.state.engine.connect() as connection:
-            connection.execute(text("SELECT 1"))
+        try:
+            with request.app.state.engine.connect() as connection:
+                # Validate every mapped sign-in column without reading or creating accounts.
+                for model in (User, AuditEvent):
+                    connection.execute(select(model).limit(0)).close()
+        except SQLAlchemyError:
+            return JSONResponse(status_code=503, content={"ok": False, "detail": "Inventory account or audit storage unavailable."})
         return {"ok": True, "database": request.app.state.engine.dialect.name, "areas": service.areas()}
 
     @app.post("/api/auth/desktop-session")
@@ -287,42 +374,28 @@ def create_app(settings, engine=None):
         db.commit()
         return {"token": make_token(user.id, settings.secret), "user": service.user_payload(user)}
 
-    @app.post("/api/auth/login")
-    def login(body: LoginIn, request: Request, db=Depends(get_db)):
-        user = service.authenticate(db, body.username, body.password, request.app.state.settings)
-        token = make_token(user.id, request.app.state.settings.secret)
-        return {"token": token, "user": service.user_payload(user)}
-
-    @app.post("/api/auth/hub-session")
-    def hub_session(body: HubSessionIn, request: Request, db=Depends(get_db)):
-        if not request.app.state.settings.dev:
-            raise ApiError(403, "Website hub linking is only available in development mode.")
-        user = service.ensure_hub_user(
-            db,
-            body.email,
-            body.role,
-            request.app.state.settings,
-            body.display_name,
-        )
-        db.commit()
-        token = make_token(user.id, request.app.state.settings.secret)
-        return {"token": token, "user": service.user_payload(user)}
-
     @app.get("/api/auth/me")
     def me(user: User = Depends(current_user)):
         return service.user_payload(user)
 
-    @app.get("/api/users")
-    def users(_admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.list_users(db)
+    if standalone:
+        @app.post("/api/auth/login")
+        def login(body: LoginIn, request: Request, db=Depends(get_db)):
+            user = service.authenticate(db, body.username, body.password, request.app.state.settings)
+            token = make_token(user.id, request.app.state.settings.secret)
+            return {"token": token, "user": service.user_payload(user)}
 
-    @app.post("/api/users")
-    def post_user(body: UserIn, admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.create_user(db, admin, body.username, body.password, body.role, body.display_name)
+        @app.get("/api/users")
+        def users(_admin: User = Depends(admin_user), db=Depends(get_db)):
+            return service.list_users(db)
 
-    @app.patch("/api/users/{user_id}")
-    def patch_user(user_id: str, body: UserPatch, admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.update_user(db, admin, user_id, body.model_dump(exclude_unset=True))
+        @app.post("/api/users")
+        def post_user(body: UserIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+            return service.create_user(db, admin, body.username, body.password, body.role, body.display_name)
+
+        @app.patch("/api/users/{user_id}")
+        def patch_user(user_id: str, body: UserPatch, admin: User = Depends(admin_user), db=Depends(get_db)):
+            return service.update_user(db, admin, user_id, body.model_dump(exclude_unset=True))
 
     @app.post("/api/locations/scan")
     def scan(body: ScanIn, user: User = Depends(current_user), db=Depends(get_db)):
@@ -375,8 +448,8 @@ def create_app(settings, engine=None):
     @app.post("/api/products/labels", status_code=201)
     def add_label(body: ProductLabelIn, admin: User = Depends(admin_user), db=Depends(get_db)):
         part = service.clean_part(body.part_number)
-        service.save_label(
-            db, admin, service.clean_barcode(body.barcode),
+        service.save_barcode_pair(
+            db, admin, body.single_barcode, body.package_barcode,
             service.clean_text(body.product_name, "a product name", 160, required=True),
             service.clean_text(body.description, "a description", 400, required=True),
             part, body.pieces, create_only=True,
@@ -386,7 +459,10 @@ def create_app(settings, engine=None):
     @app.post("/api/products")
     def post_product(body: ProductIn, admin: User = Depends(admin_user), db=Depends(get_db)):
         payload, _created = service.save_product(db, admin, body.part_number, body.description, body.product_family, body.product_type, body.expected_qty, True)
-        return payload
+        service.save_barcode_pair(db, admin, body.single_barcode, body.package_barcode,
+                                  service.clean_text(body.product_name, "a product name", 160, required=True),
+                                  body.description, service.clean_part(body.part_number), body.pieces)
+        return service.product_payload(service.find_product(db, body.part_number), True)
 
     @app.patch("/api/products")
     def patch_product(body: ProductPatch, admin: User = Depends(admin_user), db=Depends(get_db)):
@@ -401,6 +477,8 @@ def create_app(settings, engine=None):
             current.expected_qty if body.expected_qty is None else body.expected_qty,
             False, product_name=body.product_name,
         )
+        if body.barcode_changes:
+            return service.update_barcodes(db, admin, current, body.barcode_changes)
         return payload
 
     @app.get("/api/products/scan")
@@ -419,7 +497,7 @@ def create_app(settings, engine=None):
 
     @app.post("/api/count-lists")
     def post_count_list(body: CountListIn, admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.create_count_list(db, admin, body.name, body.hide_expected, body.part_numbers, body.product_family, body.product_type)
+        return service.create_count_list(db, admin, body.name, body.hide_expected, body.part_numbers, body.product_family, body.product_type, body.folder_id)
 
     @app.get("/api/count-lists")
     def count_lists(scope: str = "", user: User = Depends(current_user), db=Depends(get_db)):
@@ -428,6 +506,22 @@ def create_app(settings, engine=None):
         if user.role == "admin" and scope == "":
             scope = "all"
         return service.list_count_lists(db, user, scope)
+
+    @app.get("/api/count-lists/folders")
+    def folders(admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.count_folders(db)
+
+    @app.post("/api/count-lists/folders")
+    def add_folder(body: FolderIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.create_folder(db, admin, body.name)
+
+    @app.patch("/api/count-lists/{list_id}/folder")
+    def move_list(list_id: str, body: MoveListIn, admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.move_list(db, admin, list_id, body.folder_id)
+
+    @app.get("/api/count-lists/master")
+    def master(folder: str = "all", admin: User = Depends(admin_user), db=Depends(get_db)):
+        return service.master_count(db, folder)
 
     @app.get("/api/count-lists/{list_id}")
     def count_list(list_id: str, user: User = Depends(current_user), db=Depends(get_db)):
@@ -458,8 +552,8 @@ def create_app(settings, engine=None):
         return service.lock_count_item(db, user, list_id, body.part_number)
 
     @app.post("/api/count-lists/{list_id}/unlock")
-    def unlock_item(list_id: str, body: ListPartIn, admin: User = Depends(admin_user), db=Depends(get_db)):
-        return service.unlock_count_item(db, admin, list_id, body.part_number)
+    def unlock_item(list_id: str, body: ListPartIn, user: User = Depends(current_user), db=Depends(get_db)):
+        return service.unlock_count_item(db, user, list_id, body.part_number)
 
     @app.post("/api/count-lists/{list_id}/expected")
     def set_expected(list_id: str, body: ListExpectedIn, admin: User = Depends(admin_user), db=Depends(get_db)):
@@ -471,6 +565,18 @@ def create_app(settings, engine=None):
             raise ApiError(400, "Upload an Excel .xlsx file exported from AP+.")
         content = await file.read(10 * 1024 * 1024 + 1)
         return service.import_list_expected(db, admin, list_id, content)
+
+    @app.patch("/api/count-lists/{list_id}/scans/{scan_id}")
+    def edit_scan(list_id: str, scan_id: str, body: ScanEditIn | ScanRemoveIn, user: User = Depends(current_user), db=Depends(get_db)):
+        packages = None if isinstance(body, ScanRemoveIn) else body.packages
+        return service.edit_scan(db, user, list_id, scan_id, packages, body.version)
+
+    @app.post("/api/count-lists/{list_id}/scan")
+    def bay_scan(list_id: str, body: BayScanIn, user: User = Depends(current_user), db=Depends(get_db)):
+        if body.counter_id is not None and body.counter_id != user.id:
+            raise ApiError(403, "Sign in as the original counter to sync these scans.")
+        return service.scan_count_item(db, user, list_id, body.area, body.bay, body.code,
+                                       body.idempotency_key, body.mode, body.part_number, body.pieces)
 
     @app.post("/api/count-lists/{list_id}/entries")
     def entries(list_id: str, body: SubmitIn, user: User = Depends(current_user), db=Depends(get_db)):
@@ -497,7 +603,7 @@ def create_app(settings, engine=None):
         return service.list_audit(db, limit, offset)
 
     static_dir = __import__("pathlib").Path(__file__).resolve().parent / "static"
-    if static_dir.exists():
+    if standalone and static_dir.exists():
         app.mount("/", InventoryWebsite(directory=static_dir, html=True), name="website")
     return app
 
@@ -517,6 +623,13 @@ def main():
     if settings.host == "127.0.0.1" and settings.port == 8080:
         directory = Path.home() / ".schwalbe-toolkit"
         directory.mkdir(mode=0o700, exist_ok=True)
+        web_file = directory / "inventory-web.key"
+        if not web_file.exists():
+            web_file.touch(mode=0o600, exist_ok=False)
+            web_file.write_text(secrets.token_hex(32), encoding="ascii")
+        web_key = web_file.read_text(encoding="ascii").strip()
+        if len(web_key) == 64:
+            app.state.web_key = web_key
         key_file = directory / "inventory.key"
         if not key_file.exists():
             key_file.touch(mode=0o600, exist_ok=False)

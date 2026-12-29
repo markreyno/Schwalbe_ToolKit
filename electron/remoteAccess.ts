@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { appendFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { waitForFreePort } from './serverSetup';
 import { installOfficialCloudflared } from './cloudflaredBinary';
 import { enablementError, normalizeAdminEmails, normalizeAud, normalizeDatabaseUrl, normalizeEmployeeDomain, normalizeTeamDomain, normalizeTunnelToken, publicOrigin, remoteAccessState, type RemoteAccessState, type RemoteSettings } from './remoteAccessConfig';
 import { FASTAPI_PORT, RemoteAccessController, type SpawnedProcess } from './remoteAccessManager';
@@ -114,6 +115,9 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
     if (!origin || !team || !aud || !domain || !admins?.length || !databaseUrl || !secrets.token) throw new Error('Remote access settings are incomplete.');
     const cwd = webRoot();
     if (!existsSync(path.join(cwd, 'api', 'main.py'))) throw new Error('The website server files were not found next to the desktop app.');
+    // Only switch away from a working local site after validating the tunnel.
+    controller.stop();
+    await waitForFreePort(FASTAPI_PORT);
     settings = { ...settings, enabled: true, publicOrigin: origin, teamDomain: team, accessAud: aud, employeeDomain: domain, adminEmails: admins.join(', ') };
     await saveSettings();
     await controller.start({
@@ -145,7 +149,10 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
       await saveSecrets();
       if (settings.enabled) await applyEnabled(false);
     } else if (action === 'setDatabaseUrl') await setDatabase(data?.databaseUrl);
-    else if (action === 'setEnabled') await applyEnabled(data?.enabled === true);
+    else if (action === 'setEnabled') {
+      const enable = data?.enabled === true;
+      if (!enable || !settings.enabled || controller.phase === 'error' || controller.phase === 'off') await applyEnabled(enable);
+    }
     else if (action === 'installCloudflared') {
       const installed = await installOfficialCloudflared(path.join(directory, 'bin'));
       settings = { ...settings, cloudflaredPath: installed };
@@ -178,6 +185,7 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
       await saveSecrets();
     },
     buildLaunch: (databaseUrl, extras: HostLaunchExtras) => ({
+      localOnly: !settings.enabled && existsSync(path.join(directory, 'wsl-engine')),
       python: pythonCommand(webRoot()),
       cwd: webRoot(),
       cloudflared: cloudflaredCommand(),
@@ -198,16 +206,6 @@ export async function registerRemoteAccess(window: () => BrowserWindow | null) {
 
   app.on('before-quit', () => controller.stop());
   app.on('window-all-closed', () => controller.stop());
-  if (settings.enabled) {
-    void applyEnabled(true).catch(async error => {
-      settings = { ...settings, enabled: false };
-      await saveSettings().catch(() => undefined);
-      controller.stop();
-      controller.phase = 'error';
-      controller.error = error instanceof Error ? error.message : 'Remote access did not start.';
-      publish();
-    });
-  }
 
   async function saveForm(data: Record<string, unknown>) {
     const origin = typeof data.publicOrigin === 'string' ? data.publicOrigin : settings.publicOrigin;
@@ -308,6 +306,8 @@ function webRoot() {
 }
 
 function pythonCommand(cwd: string) {
+  const managed = path.join(app.getPath('userData'), 'remote-access', 'runtime', 'Scripts', 'python.exe');
+  if (existsSync(managed) && existsSync(path.join(path.dirname(managed), '../ready'))) return managed;
   const windows = path.join(cwd, '.venv', 'Scripts', 'python.exe');
   const unix = path.join(cwd, '.venv', 'bin', 'python');
   if (existsSync(windows)) return windows;

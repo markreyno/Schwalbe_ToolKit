@@ -63,7 +63,7 @@ test('capture mobile UX screenshots for changed phone screens', async ({ browser
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [storagePath] })) as any;
     }, storage);
 
-    await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'PalletVision Data Collector', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+    await page.locator('.app-sidebar').getByRole('link', { name: 'PalletVision Data Collector' }).click();
     await page.getByRole('button', { name: 'Choose folder', exact: true }).click();
     const pvState = await page.evaluate(() => window.toolkit.palletvision('status'));
     const pvMobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true });
@@ -73,7 +73,7 @@ test('capture mobile UX screenshots for changed phone screens', async ({ browser
     await pvMobile.close();
 
     await page.getByRole('link', { name: 'All tools' }).click();
-    await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Freight Pictures', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+    await page.locator('.app-sidebar').getByRole('link', { name: 'Freight Pictures' }).click();
     await page.getByRole('button', { name: 'Choose folder', exact: true }).click();
     await page.getByLabel('Company', { exact: true }).fill('Screenshot Co');
     await page.getByLabel('Date shipped').fill('2026-10-24');

@@ -1,6 +1,6 @@
 # Connect PWA (phone hub)
 
-The Connect PWA is a phone hub on port **48734** (HTTPS only) with links to Freight Pictures and PalletVision.
+The Connect PWA is a phone hub on port **48734** (HTTPS only) with links to Freight Pictures, PalletVision and Inventory Management.
 
 ## Desktop and website setup
 
@@ -20,6 +20,12 @@ Open **Connect PWA** in the desktop app or the website. The website reads the sa
 - Service worker and manifest require **HTTPS** and a trusted certificate on the phone.
 
 If Android shows “already installed” but **Open app** does nothing after an uninstall, the install page offers steps to clear the stale install (Settings → Apps, Chrome site data).
+
+## Inventory Management
+
+Run the inventory service on the desktop. Open **Inventory Management** from the HTTPS phone hub. Anyone who can reach the hub on your private network can count on open lists without a login. Each browser profile gets a phone identity for scan history and edits. Use the hub only on a trusted network. Choose an open list and a warehouse area. Scan a bay, then scan products. Scan another bay to switch. For damaged labels, type in the same field and press Enter. Use **Reference photo** to preview a label locally. Photos are not uploaded or automatically counted.
+
+Open **History** under a part to see individual scans by bay. Edit your own scans by entering the number of boxes or singles. The original pack size determines the total pieces. When the visible counted and expected quantities match, use **Lock SKU** to protect that match from AP+ updates. You can unlock your own matches while the list is open. Sign out before sharing the phone.
 
 ## Picker Water (optional)
 

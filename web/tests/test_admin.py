@@ -253,3 +253,47 @@ def test_revoked_cloudflare_account_and_health_token_cannot_administer(client: T
             conn.execute("delete from employees")
         clear_cert_cache()
         set_cert_fetcher(None)
+
+
+def test_desktop_administration_requires_local_key(client):
+    local = TestClient(app, client=("127.0.0.1", 50001))
+    headers = {"x-toolkit-host-admin": HOST, "x-toolkit-desktop": "1"}
+    url = "/api/admin/me"
+    assert local.get(url).status_code == 401
+    assert local.get(url, headers=headers).json()["role"] == "admin"
+    assert local.get("/api/admin/employees", headers=headers).status_code == 200
+    assert local.get(url, headers={**headers, "origin": "http://localhost"}).status_code == 401
+    assert client.get(url, headers=headers).status_code == 401
+    assert local.get("/api/session", headers=headers).status_code == 401
+
+
+def test_inventory_uses_browser_session(client, monkeypatch, tmp_path):
+    import httpx
+    from api import main
+    key = tmp_path / "web.key"
+    key.write_text("w" * 64)
+    monkeypatch.setattr(main, "INVENTORY_KEY", key)
+
+    async def forward(self, method, url, **kwargs):
+        assert url == "http://127.0.0.1:8080/api/auth/me"
+        headers = kwargs["headers"]
+        assert headers["x-inventory-name"] == "lead%40schwalbe.example"
+        assert headers["x-inventory-role"] == "admin"
+        return httpx.Response(200, json={"role": "admin"})
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", forward)
+    url = "/api/inventory/api/auth/me"
+    assert client.get(url).status_code == 401
+    local = TestClient(app, client=("127.0.0.1", 50001))
+    credentials = {"email": "lead@schwalbe.example", "password": PASSWORD}
+    created = local.post("/api/admin/employees",
+                         headers={"x-toolkit-host-admin": HOST, "x-toolkit-desktop": "1"},
+                         json={**credentials, "role": "admin", "displayName": "Lead",
+                               "permissions": [], "confirm": "CREATE"})
+    assert created.status_code == 201
+    assert client.post("/api/admin/login", json=credentials).status_code == 200
+    assert client.get(url, headers={"x-inventory-role": "employee"}).status_code == 200
+    assert client.post("/api/inventory/api/users").status_code == 404
+    with connection() as conn:
+        conn.execute("update employees set revoked_at = now()")
+    assert client.get(url).status_code == 401

@@ -1,10 +1,13 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { BarcodeFields, barcodeChanges, barcodeDrafts, barcodeColumns, BarcodeHeaders, BarcodeCells } from "../../../../shared/ProductBarcodes";
+import { FolderBar, masterColumns, SourceLists, type CountFolder, type MasterPart } from "../../../../shared/CountFolders";
+import { AdminScanHistory, type AdminScan } from "../../../../shared/AdminScanHistory";
 import { downloadCount, request } from "./api";
 import { DataExplorer, type ExplorerColumn } from "./DataExplorer";
 import { Banners, useAction } from "./feedback";
-import { formatWhen, placeLabel, type AuditItem, type CountList, type InventoryUser, type Product, type Session } from "./types";
+import { formatWhen, placeLabel, type AuditItem, type CountList, type Product, type Session } from "./types";
 
-type Section = "products" | "lists" | "review" | "audit" | "people";
+type Section = "products" | "lists" | "review" | "audit";
 
 const LIST_STATUS_FILTERS = [
   { id: "draft", label: "Draft" },
@@ -27,7 +30,12 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [draftPart, setDraftPart] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [draftName, setDraftName] = useState("");
+  const [codes, setCodes] = useState(() => barcodeDrafts(null));
   const [draftExpected, setDraftExpected] = useState("0");
+  const [folders, setFolders] = useState<CountFolder[]>([]);
+  const [folder, setFolder] = useState("all");
+  const [master, setMaster] = useState<MasterPart[] | null>(null);
+  const [selectedPartTotal, setSelectedPartTotal] = useState<string | null>(null);
   const [lists, setLists] = useState<CountList[]>([]);
   const [selectedListId, setSelectedListId] = useState<string | null>(null);
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
@@ -45,7 +53,6 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   const [checked, setChecked] = useState<string[]>([]);
   const [reason, setReason] = useState("");
   const [audit, setAudit] = useState<AuditItem[]>([]);
-  const [users, setUsers] = useState<InventoryUser[]>([]);
 
   async function loadAllProducts() {
     const pageSize = 200;
@@ -67,11 +74,53 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     return all;
   }
 
+  function selectFolder(id: string) {
+    setFolder(id);
+    setMaster(null);
+    setSelectedListId(null);
+    setListDetail(null);
+    setStatusFilters([]);
+    cancelDeleteConfirm();
+  }
+
+  async function createFolder(name: string) {
+    let created = false;
+    await run(async () => {
+      const next = await request<CountFolder>(session, "/api/count-lists/folders", { method: "POST", json: { name } });
+      setFolders(current => [...current, next].sort((a, b) => a.name.localeCompare(b.name)));
+      selectFolder(next.id);
+      setNotice(`Created “${next.name}”. Create a list here or move an existing one from All folders.`);
+      created = true;
+    });
+    return created;
+  }
+
+  function moveList(list: CountList, target: string) {
+    void run(async () => {
+      await request(session, `/api/count-lists/${list.id}/folder`, {
+        method: "PATCH", json: { folder_id: target || null },
+      });
+      await refreshLists();
+      if (folder !== "all") selectFolder(target || "unfiled");
+      setNotice(`Moved “${list.name}” to ${folders.find(f => f.id === target)?.name || "Unfiled"}.`);
+    });
+  }
+
+  function showMaster(scope = folder) {
+    void run(async () => {
+      const rows = await request<MasterPart[]>(session, "/api/count-lists/master?folder=" + encodeURIComponent(scope));
+      setSelectedPartTotal(null);
+      setMaster(rows);
+      setCreateOpen(false);
+    });
+  }
+
   async function refreshLists() {
     setLists(await request<CountList[]>(session, "/api/count-lists?scope=all"));
   }
 
   function fillProductForm(product: Product | null) {
+    setCodes(barcodeDrafts(product));
     setDraftPart(product?.part_number || "");
     setDraftDescription(product?.description || "");
     setDraftName(product?.product_name || "");
@@ -96,11 +145,12 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         await loadAllProducts();
       }
       if (section === "lists") {
-        await Promise.all([refreshLists(), loadAllProducts()]);
+        setMaster(null);
+        await Promise.all([refreshLists(), loadAllProducts(),
+          request<CountFolder[]>(session, "/api/count-lists/folders").then(setFolders)]);
       }
       if (section === "review") await refreshLists();
       if (section === "audit") setAudit((await request<{ items: AuditItem[] }>(session, "/api/audit?limit=100")).items);
-      if (section === "people") setUsers(await request<InventoryUser[]>(session, "/api/users"));
     });
   }, [section, session]);
 
@@ -118,7 +168,8 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       const result = await request<Product>(session, addingProduct ? "/api/products/labels" : "/api/products", {
         method: addingProduct ? "POST" : "PATCH",
         json: addingProduct ? {
-          barcode: data.get("barcode"),
+          single_barcode: data.get("single_barcode"),
+          package_barcode: data.get("package_barcode"),
           product_name: data.get("product_name"),
           description: draftDescription,
           part_number: part,
@@ -127,6 +178,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
           part_number: part,
           description: draftDescription,
           product_name: draftName,
+          barcode_changes: barcodeChanges(codes),
           expected_qty: Number(draftExpected || 0),
         },
       });
@@ -135,7 +187,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       setAddingProduct(false);
       setSelectedPart(result.part_number);
       fillProductForm(saved);
-      setNotice(addingProduct ? "Product barcode added." : "Product updated.");
+      setNotice(addingProduct ? "Product and both barcodes saved." : "Product updated.");
     });
   }
 
@@ -176,6 +228,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         method: "POST",
         json: {
           name: listName.trim(),
+          folder_id: folder === "all" || folder === "unfiled" ? null : folder,
           hide_expected: hideExpected,
           part_numbers: parts,
         },
@@ -245,6 +298,20 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     });
   }
 
+  function removeScan(listId: string, scan: AdminScan, fromReview = false) {
+    void run(async () => {
+      const path = `/api/count-lists/${listId}`;
+      await request(session, `${path}/scans/${scan.id}`, {
+        method: "PATCH", json: { action: "remove", version: scan.version },
+      });
+      const updated = await request<CountList>(session, path);
+      if (fromReview) setReview(updated);
+      else setListDetail(updated);
+      await refreshLists();
+      setNotice(`Removed ${scan.packages * scan.pieces} pieces from ${scan.area}, bay ${scan.bay}.`);
+    });
+  }
+
   function lockListPart(listId: string, partNumber: string, fromReview = false) {
     void run(async () => {
       const next = await request<CountList>(session, `/api/count-lists/${listId}/lock`, { method: "POST", json: { part_number: partNumber } });
@@ -286,15 +353,15 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
   }
 
   const visibleLists = useMemo(() => {
-    if (!statusFilters.length) return lists;
-    return lists.filter(list => statusFilters.includes(list.status));
-  }, [lists, statusFilters]);
+    return lists.filter(list => (folder === "all" || (list.folder_id || "unfiled") === folder)
+      && (!statusFilters.length || statusFilters.includes(list.status)));
+  }, [lists, statusFilters, folder]);
 
   const pickerProducts = useMemo(() => {
     const needle = pickerQuery.trim().toLowerCase();
     return catalog.filter(product => {
       if (!needle) return true;
-      return `${product.part_number} ${product.description} ${product.product_name}`
+      return `${product.part_number} ${product.description} ${product.product_name} ${product.barcodes?.map(b => b.barcode).join(" ") || ""}`
         .toLowerCase()
         .includes(needle);
     });
@@ -336,8 +403,9 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       id: "description",
       label: "Description",
       sortValue: row => row.description || "",
-      render: row => <>{row.description || "—"}{row.barcodes?.map(label => <div key={label.barcode}>{label.barcode} · {label.pieces} pcs</div>)}</>,
+      render: row => row.description || "—",
     },
+    ...barcodeColumns<Product>(),
     {
       id: "expected",
       label: "Expected",
@@ -351,7 +419,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       id: "name",
       label: "Name",
       sortValue: row => row.name,
-      render: row => <strong className="inv-explorer__name">{row.name}</strong>,
+      render: row => <><strong className="inv-explorer__name">{row.name}</strong><div className="inv-muted">{row.folder_name}</div></>,
     },
     {
       id: "status",
@@ -421,31 +489,6 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
     });
   }
 
-  function createUser(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    void run(async () => {
-      await request(session, "/api/users", { method: "POST", json: {
-        username: String(form.get("username") || ""),
-        display_name: String(form.get("display_name") || ""),
-        password: String(form.get("password") || ""),
-        role: String(form.get("role") || "employee"),
-      } });
-      formElement.reset();
-      setUsers(await request<InventoryUser[]>(session, "/api/users"));
-      setNotice("Account created.");
-    });
-  }
-
-  function toggleUser(user: InventoryUser) {
-    void run(async () => {
-      await request(session, `/api/users/${user.id}`, { method: "PATCH", json: { active: !user.active } });
-      setUsers(await request<InventoryUser[]>(session, "/api/users"));
-      setNotice(user.active ? "Account deactivated." : "Account activated.");
-    });
-  }
-
   return <div className="inv-stack">
     <Banners error={error} notice={notice}/>
     {section === "products" && <section className="inv-panel">
@@ -467,7 +510,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       {importOpen && (
         <div className="inv-create">
           <h3>Import products or AP+ stock</h3>
-          <p className="inv-muted">Use the first sheet of an .xlsx file. For Zebra scans, use Barcode, Product Name, Description, Part Number and Pieces. Use one row per barcode. Enter 1 for a single tire and the bundle size for a pack. Format barcodes and part numbers as text. Import AP+ on-hand quantities separately.</p>
+          <p className="inv-muted">Use the first sheet of an .xlsx file. Use one row per product with Part Number, Product Name, Description, Single Unit Barcode, Packaged Unit Barcode and Pieces per Package. Both codes must be distinct. Older sheets need both a single and a package row per part. Format barcodes and part numbers as text. AP+ stock-only sheets update existing parts.</p>
           <form onSubmit={importFile}>
             <label>Excel file<input name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required/></label>
             <button className="inv-primary" type="submit" disabled={busy}>Import</button>
@@ -494,22 +537,26 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
             <h3>{addingProduct ? "Add product" : "Update part"}</h3>
             <p className="inv-muted">
               {addingProduct
-                ? "Use the same part number for single tires and bundles. Each barcode needs its own entry."
-                : `Editing ${selectedPart}. Save to update product name, description and expected quantity.`}
+                ? "Scan both side barcodes. A single adds one piece. A package adds the number of pieces entered below."
+                : `Editing ${selectedPart}. Scan or type a replacement barcode. Changes apply to future scans only.`}
             </p>
           </header>
           <div className="inv-explorer__detail-body">
             <form className="inv-product-form" onSubmit={saveProduct}>
               {addingProduct && <>
-                <label>Barcode
-                  <input name="barcode" autoFocus required maxLength={80} autoComplete="off"
-                    onKeyDown={event => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        event.currentTarget.form?.querySelector<HTMLInputElement>('[name="product_name"]')?.focus();
-                      }
-                    }}/>
-                </label>
+                {(["single_barcode", "package_barcode"] as const).map(key => (
+                  <label key={key}>{key === "single_barcode" ? "Single-unit barcode" : "Packaged-unit barcode"}
+                    <input name={key} autoFocus={key === "single_barcode"} required autoComplete="off"
+                      pattern=".*\S.*" placeholder="Scan or type the barcode"
+                      onKeyDown={event => {
+                        if (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey)) {
+                          event.preventDefault();
+                          const next = key === "single_barcode" ? "package_barcode" : "product_name";
+                          event.currentTarget.form?.querySelector<HTMLInputElement>(`[name="${next}"]`)?.focus();
+                        }
+                      }} />
+                  </label>
+                ))}
               </>}
               <label>Product name
                 <input name="product_name" value={draftName} onChange={event => setDraftName(event.target.value)} required maxLength={160}/>
@@ -521,11 +568,12 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                 <input value={draftPart} onChange={event => setDraftPart(event.target.value)} required maxLength={64} readOnly={!addingProduct}/>
               </label>
               {addingProduct ? (
-                <label>Pieces
-                  <input name="pieces" type="number" min={1} max={10000000} step={1} defaultValue={1} inputMode="numeric" required/>
-                  <small>Enter 1 for a single tire or the number of tires in a bundle.</small>
+                <label>Pieces per package
+                  <input name="pieces" type="number" min={2} max={10000000} step={1} inputMode="numeric" required/>
+                  <small>Enter the number of pieces in one box or bundle.</small>
                 </label>
               ) : <>
+                <BarcodeFields rows={codes} change={setCodes} />
                 <label>
                   Expected quantity
                   <input value={draftExpected} onChange={event => setDraftExpected(event.target.value)} inputMode="numeric"/>
@@ -552,16 +600,22 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       <div className="inv-panel__head">
         <div>
           <h2>Count lists</h2>
-          <p className="inv-muted">Search, filter, and open a list to inspect status, AP+ expected quantities, and locked SKUs.</p>
+          <p className="inv-muted">Choose a folder to view its lists or check combined quantities by part number.</p>
         </div>
-        <button type="button" className="inv-primary" onClick={() => setCreateOpen(value => !value)}>
+        <div className="inv-actions">
+        <button type="button" className="inv-secondary" disabled={busy}
+          onClick={() => master ? setMaster(null) : showMaster()}>{master ? "Back to lists" : "Master list"}</button>
+        <button type="button" className="inv-primary" disabled={busy} onClick={() => { setMaster(null); setCreateOpen(value => !value); }}>
           {createOpen ? "Hide create form" : "Create list"}
         </button>
+        </div>
       </div>
+      <FolderBar folders={folders} busy={busy} value={folder}
+        select={id => { selectFolder(id); if (master) showMaster(id); }} create={createFolder} />
 
       {createOpen && (
         <div className="inv-create">
-          <h3>New count list</h3>
+          <h3>New count list · {folders.find(f => f.id === folder)?.name || "Unfiled"}</h3>
           <p className="inv-muted">Select products from the catalog. The list starts with each part’s current AP+ expected quantity. Leave expected quantities visible when the team should lock a SKU after the count matches.</p>
           <form onSubmit={createList}>
             <label>Name<input value={listName} onChange={event => setListName(event.target.value)} required/></label>
@@ -612,6 +666,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                       <th>Part</th>
                       <th>Description</th>
                       <th>Product name</th>
+                      <BarcodeHeaders />
                       <th>Expected</th>
                     </tr>
                   </thead>
@@ -635,13 +690,14 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                           <td><strong>{product.part_number}</strong></td>
                           <td>{product.description || "—"}</td>
                           <td>{product.product_name || "—"}</td>
+                          <BarcodeCells product={product} />
                           <td>{product.expected_qty ?? 0}</td>
                         </tr>
                       );
                     })}
                     {pickerProducts.length === 0 && (
                       <tr>
-                        <td colSpan={5}>{catalog.length ? "No products match these filters." : "No products in the catalog yet. Import an AP+ report first."}</td>
+                        <td colSpan={7}>{catalog.length ? "No products match these filters." : "No products in the catalog yet. Import an AP+ report first."}</td>
                       </tr>
                     )}
                   </tbody>
@@ -656,12 +712,23 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
         </div>
       )}
 
-      <DataExplorer
+      {master ? <section>
+        <div className="inv-panel__head">
+          <h3>Master list · {master.length} unique parts</h3>
+          <button type="button" className="inv-secondary" disabled={busy} onClick={() => showMaster()}>Refresh totals</button>
+        </div>
+        <p className="inv-muted">Includes all list statuses in the selected folders. Expected and counted quantities are added across lists, including repeated counts. Select a part to see each list.</p>
+        <DataExplorer rows={master} columns={masterColumns} rowId={row => row.part_number}
+          searchPlaceholder="Filter by part, name, description or barcode" searchText={row => [row.part_number, row.product_name, row.description, ...row.barcodes.map(b => b.barcode)].join(" ")}
+          selectedId={selectedPartTotal} onSelect={row => setSelectedPartTotal(row.part_number)}
+          detailTitle={row => row.part_number} detailTabs={[{ id: "sources", label: "Source lists", render: row => <SourceLists row={row} /> }]}
+          emptyMessage="No parts in this selection." />
+      </section> : <DataExplorer
         rows={visibleLists}
         columns={listColumns}
         rowId={row => row.id}
-        searchPlaceholder="Filter lists by name or status"
-        searchText={row => `${row.name} ${row.status} ${statusLabel(row.status)}`}
+        searchPlaceholder="Filter by list, folder or status"
+        searchText={row => `${row.name} ${row.folder_name} ${row.status} ${statusLabel(row.status)}`}
         selectedId={selectedListId}
         onSelect={row => {
           setSelectedListId(row.id);
@@ -684,6 +751,12 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
               if (!detail) return <p className="inv-muted">Loading this list’s parts…</p>;
               return (
                 <div className="inv-list-expected">
+                  <label>Move to folder
+                    <select disabled={busy} value={row.folder_id || ""} onChange={event => moveList(row, event.target.value)}>
+                      <option value="">Unfiled</option>
+                      {folders.map(f => <option value={f.id} key={f.id}>{f.name}</option>)}
+                    </select>
+                  </label>
                   <p className="inv-muted">AP+ has no API for these numbers. Update unlocked SKUs from a new spreadsheet or by editing a quantity. A locked SKU already matched the count, so a later refresh leaves that expected quantity unchanged.</p>
                   {!frozen && (
                     <form onSubmit={event => importListExpected(row.id, event)}>
@@ -692,12 +765,16 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                     </form>
                   )}
                   <div className="inv-table-wrap"><table>
-                    <thead><tr><th>Part</th><th>Description</th><th>Counted</th><th>Expected</th><th>Lock</th></tr></thead>
+                    <thead><tr><th>Part</th><th>Description</th><BarcodeHeaders /><th>Counted</th><th>Expected</th><th>Lock</th></tr></thead>
                     <tbody>{(detail.items || []).map(item => (
                       <tr key={item.part_number}>
                         <td>{item.part_number}</td>
                         <td>{item.description}</td>
-                        <td>{item.counted ? item.actual_qty : "Not counted"}</td>
+                        <BarcodeCells product={item} />
+                        <td>{item.counted ? item.actual_qty : "Not counted"}
+                          <AdminScanHistory scans={item.scans} part={item.part_number} locked={item.locked}
+                            approved={detail.status === "approved"} busy={busy} onRemove={scan => removeScan(detail.id, scan)} />
+                        </td>
                         <td>
                           {item.locked || frozen ? item.expected_qty : (
                             <div className="inv-expected-edit">
@@ -712,7 +789,7 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
                           )}
                         </td>
                         <td className="inv-row-actions">
-                          {item.locked ? <span className="inv-status inv-status--approved">Locked</span> : null}
+                          {item.locked ? <span><span className="inv-status inv-status--approved">Locked</span>{item.locked_at && <small>Matched {formatWhen(item.locked_at)}{item.locked_by_name && ' · ' + item.locked_by_name}</small>}</span> : null}
                           {item.can_lock && !frozen && <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockListPart(row.id, item.part_number)}>Lock SKU</button>}
                           {item.locked && !frozen && <button type="button" className="inv-secondary" disabled={busy} onClick={() => unlockListPart(row.id, item.part_number)}>Unlock</button>}
                         </td>
@@ -808,15 +885,18 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
             ),
           },
         ]}
-      />
+      />}
     </section>}
     {section === "review" && <section className="inv-panel">
       <h2>Counting progress</h2>
-      <label>Count list<select value={review?.id || ""} onChange={event => loadReview(event.target.value)}><option value="">Choose a list</option>{lists.map(list => <option key={list.id} value={list.id}>{list.name} · {list.status}</option>)}</select></label>
+      <label>Count list<select value={review?.id || ""} onChange={event => loadReview(event.target.value)}><option value="">Choose a list</option>{lists.map(list => <option key={list.id} value={list.id}>{list.folder_name} / {list.name} · {list.status}</option>)}</select></label>
       {review && <>
         <div className="inv-kpis"><div><strong>{review.totals?.counted ?? 0}</strong><span>counted</span></div><div><strong>{review.totals?.uncounted ?? 0}</strong><span>still open</span></div><div><strong>{review.totals?.discrepancies ?? 0}</strong><span>discrepancies</span></div></div>
-        <div className="inv-table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Lock</th><th>Locations</th><th>Teams</th></tr></thead><tbody>{(review.items || []).map(item => <tr key={item.part_number}><td><input type="checkbox" checked={checked.includes(item.part_number)} onChange={event => setChecked(current => event.target.checked ? [...current, item.part_number] : current.filter(part => part !== item.part_number))} aria-label={`Recount ${item.part_number}`}/></td><td>{item.part_number}</td><td>{item.description}</td><td>{item.expected_qty}</td><td>{item.counted ? item.actual_qty : "—"}</td><td className={item.variance ? "inv-bad" : ""}>{item.counted ? item.variance : "—"}</td><td className="inv-row-actions">{item.locked ? <><span className="inv-status inv-status--approved">Locked</span>{review.status !== "approved" && <button type="button" className="inv-secondary" disabled={busy} onClick={() => unlockListPart(review.id, item.part_number, true)}>Unlock</button>}</> : item.can_lock && review.status !== "approved" ? <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockListPart(review.id, item.part_number, true)}>Lock SKU</button> : "—"}</td><td>{item.locations.map(placeLabel).join(", ")}</td><td>{item.teams.join(", ")}</td></tr>)}</tbody></table></div>
-        <form onSubmit={recount}><label>Reason for recount<input value={reason} onChange={event => setReason(event.target.value)} required/></label><button className="inv-secondary" type="submit" disabled={busy}>Request recount for checked parts</button></form>
+        <div className="inv-table-wrap"><table><thead><tr><th></th><th>Part</th><th>Description</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Lock</th><th>Locations</th><th>Teams</th></tr></thead><tbody>{(review.items || []).map(item => <tr key={item.part_number}><td><input type="checkbox" checked={checked.includes(item.part_number)} onChange={event => setChecked(current => event.target.checked ? [...current, item.part_number] : current.filter(part => part !== item.part_number))} aria-label={`Recount ${item.part_number}`}/></td><td>{item.part_number}</td><td>{item.description}</td><td>{item.expected_qty}</td><td>{item.counted ? item.actual_qty : "—"}
+          <AdminScanHistory scans={item.scans} part={item.part_number} locked={item.locked}
+            approved={review.status === "approved"} busy={busy} onRemove={scan => removeScan(review.id, scan, true)} />
+        </td><td className={item.variance ? "inv-bad" : ""}>{item.counted ? item.variance : "—"}</td><td className="inv-row-actions">{item.locked ? <><span><span className="inv-status inv-status--approved">Locked</span>{item.locked_at && <small>Matched {formatWhen(item.locked_at)}{item.locked_by_name && ' · ' + item.locked_by_name}</small>}</span>{review.status !== "approved" && <button type="button" className="inv-secondary" disabled={busy} onClick={() => unlockListPart(review.id, item.part_number, true)}>Unlock</button>}</> : item.can_lock && review.status !== "approved" ? <button type="button" className="inv-secondary" disabled={busy} onClick={() => lockListPart(review.id, item.part_number, true)}>Lock SKU</button> : "—"}</td><td>{item.locations.map(placeLabel).join(", ")}</td><td>{item.teams.join(", ")}</td></tr>)}</tbody></table></div>
+        <form className="inv-recount" onSubmit={recount}><label>Reason for recount<input value={reason} onChange={event => setReason(event.target.value)} required/></label><button className="inv-secondary" type="submit" disabled={busy}>Request recount for checked parts</button></form>
         <div className="inv-actions">
           {review.status === "open" && <button type="button" className="inv-secondary" disabled={busy} onClick={() => send("/review", "Count list sent for review.")}>Send for review</button>}
           {(review.status === "open" || review.status === "review") && <button type="button" className="inv-primary" disabled={busy} onClick={() => send("/approve", "Count approved.")}>Approve count</button>}
@@ -825,10 +905,5 @@ export function OfficePanel({ session, section, onUnauthorized }: { session: Ses
       </>}
     </section>}
     {section === "audit" && <section className="inv-panel"><h2>Audit history</h2><div className="inv-table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>What changed</th></tr></thead><tbody>{audit.map(item => <tr key={item.id}><td>{formatWhen(item.created_at)}</td><td>{item.actor_name}</td><td>{item.action}</td><td>{item.summary}</td></tr>)}</tbody></table></div></section>}
-    {section === "people" && <section className="inv-panel">
-      <h2>People</h2>
-      <form onSubmit={createUser}><label>Username<input name="username" required/></label><label>Display name<input name="display_name"/></label><label>Password<input name="password" type="password" required minLength={8}/></label><label>Role<select name="role" defaultValue="employee"><option value="employee">Employee</option><option value="admin">Administrator</option></select></label><button className="inv-primary" type="submit" disabled={busy}>Create account</button></form>
-      <div className="inv-table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>{users.map(user => <tr key={user.id}><td>{user.username}</td><td>{user.display_name}</td><td>{user.role}</td><td>{user.active ? "Active" : "Inactive"}</td><td>{user.id !== session.user.id && <button type="button" className="inv-secondary" onClick={() => toggleUser(user)}>{user.active ? "Deactivate" : "Activate"}</button>}</td></tr>)}</tbody></table></div>
-    </section>}
   </div>;
 }

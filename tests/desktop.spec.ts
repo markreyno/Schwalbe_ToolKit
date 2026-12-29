@@ -30,9 +30,9 @@ test('opening a second copy keeps the original upload server and exits cleanly',
 
 test('desktop counter counts rapid presses, resets on reopen and reload, and supports keyboard', async () => {
   const page = await app.firstWindow();
-  await expect(page.getByRole('heading', { name: 'A place for every tool.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Good work starts/ })).toBeVisible();
   await page.screenshot({ path: 'test-results/tool-hub.png' });
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Counter', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Counter' }).click();
   const count = page.getByLabel('Current count', { exact: true });
   await expect(count).toHaveText('0');
   const button = page.getByRole('button', { name: 'Add one' });
@@ -44,7 +44,7 @@ test('desktop counter counts rapid presses, resets on reopen and reload, and sup
   await expect(count).toHaveText('12');
   await page.screenshot({ path: 'test-results/counter.png' });
   await page.getByRole('link', { name: 'All tools', exact: true }).click();
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Counter', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Counter' }).click();
   await expect(count).toHaveText('0');
   await page.reload();
   await expect(count).toHaveText('0');
@@ -52,7 +52,7 @@ test('desktop counter counts rapid presses, resets on reopen and reload, and sup
   await expect(count).toHaveText('1');
   await button.evaluate((element: HTMLButtonElement) => { for (let i = 0; i < 100; i++) element.click(); });
   await page.getByRole('link', { name: 'All tools', exact: true }).click();
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Counter', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Counter' }).click();
   await expect(count).toHaveText('0');
   // Renderer has no direct Node access.
   expect(await page.evaluate(() => typeof (window as any).require)).toBe('undefined');
@@ -60,7 +60,7 @@ test('desktop counter counts rapid presses, resets on reopen and reload, and sup
 
 test('backend failure can recover with a new session', async () => {
   const page = await app.firstWindow();
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Counter', exact: true }) }).getByRole('link', { name: 'Open tool' }).click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Counter' }).click();
   await expect(page.getByLabel('Current count', { exact: true })).toHaveText('0');
   // Kill the actual backend through the main process's active child handle.
   await app.evaluate(() => {
@@ -86,15 +86,18 @@ test('hub search and available tools are clear', async () => {
   await page.getByRole('textbox', { name: 'Search tools' }).fill('no matching tool');
   await expect(page.getByRole('heading', { name: 'No tools found' })).toBeVisible();
   await page.getByRole('button', { name: 'Clear search' }).click();
-  await expect(page.getByRole('heading', { name: 'Pallet Label Printer' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open tool' })).toHaveCount(9);
-  await expect(page.getByRole('heading', { name: 'Inventory Management' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Quick access' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Database activity' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Pair Phone (QR)' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Request a tool' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Search tools' }).fill('counter');
+  await expect(page.locator('main').getByRole('link', { name: 'Counter' })).toBeVisible();
 });
 
 test('picker water reminders persist and clear when watered', async () => {
   const page = await app.firstWindow();
   await expect(page.locator('.nav-due-count')).toHaveCount(0);
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Picker Water Scheduler' }) }).getByRole('link').click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Picker Water Scheduler' }).click();
   await page.getByLabel('Picker name').fill('Forklift A');
   await page.getByLabel('Water every (days)').fill('14');
   await page.getByLabel('Last watered').fill('2020-01-01');
@@ -150,7 +153,7 @@ test('pallet labels select OS printers and submit adjacent pairs at label size',
       });
     };
   });
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Pallet Label Printer' }) }).getByRole('link').click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Pallet Label Printer' }).click();
   await page.getByLabel('Company', { exact: true }).fill('YMC');
   await page.getByLabel('Total pallets').fill('10');
   await page.getByLabel('Printer', { exact: true }).selectOption('label-b');
@@ -183,7 +186,7 @@ test('pallet printing rejects invalid requests and reports driver failure', asyn
     catch (error) { return String(error); }
   });
   expect(invalid).toContain('whole number');
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Pallet Label Printer' }) }).getByRole('link').click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Pallet Label Printer' }).click();
   await page.getByLabel('Company', { exact: true }).fill('YMC');
   await page.getByLabel('Total pallets').fill('1');
   await page.getByLabel('Printer', { exact: true }).selectOption('test-label');
@@ -199,7 +202,7 @@ test('raffle saves names across reload and restart, draws only current entries, 
   let page = await app.firstWindow();
   await page.evaluate(() => localStorage.removeItem('schwalbe-toolkit.uline-raffle.names.v1'));
   const openRaffle = async () => {
-    await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Uline Raffle', exact: true }) }).getByRole('link').click();
+    await page.locator('.app-sidebar').getByRole('link', { name: 'Uline Raffle' }).click();
   };
   await openRaffle();
   await expect(page.getByRole('button', { name: 'Raffle', exact: true })).toBeDisabled();
@@ -250,7 +253,7 @@ test('alignment prints one diagnostic label without shipment inputs', async () =
       });
     };
   });
-  await page.locator('.tool-card').filter({ has: page.getByRole('heading', { name: 'Pallet Label Printer' }) }).getByRole('link').click();
+  await page.locator('.app-sidebar').getByRole('link', { name: 'Pallet Label Printer' }).click();
   const button = page.getByRole('button', { name: 'Print alignment test', exact: true });
   await expect(button).toBeDisabled();
   await page.getByLabel('Printer', { exact: true }).selectOption('zebra-test');
@@ -268,6 +271,6 @@ test('alignment prints one diagnostic label without shipment inputs', async () =
 
 test('tool hub does not offer a test notification control', async () => {
   const page = await app.firstWindow();
-  await expect(page.getByRole('heading', { name: 'A place for every tool.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Good work starts/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Test notification', exact: true })).toHaveCount(0);
 });

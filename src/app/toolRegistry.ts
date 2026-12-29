@@ -1,5 +1,7 @@
 import { Camera, Tally5, Printer, Shuffle, Forklift, Video, BookOpen, Smartphone, Package, Globe, Shield, type LucideIcon } from 'lucide-react';
 
+export const toolRequestPath = '/request-tool' as const;
+
 export type ToolRoute =
   | '/tools/freight-pictures'
   | '/tools/counter'

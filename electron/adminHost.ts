@@ -1,14 +1,16 @@
 import { app, BrowserWindow, ipcMain } from 'electron';
+import { registerStartup } from './startup';
+import { docker, keepLinuxRunning, marker } from './dockerHost';
+import { registerSetup, stopInventory, waitForFreePort } from './serverSetup';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AdminView, ServiceSnapshot } from '../shared/admin';
 import { FASTAPI_PORT, redactSecrets } from './remoteAccessManager';
-import { buildDatabaseUrl, checkVerifier, composeArgs, confirmMatches, createVerifier, describeDatabase, expectedConfirm, localDatabaseUrl } from './adminControl';
+import { buildDatabaseUrl, composeArgs, confirmMatches, describeDatabase, expectedConfirm, localDatabaseUrl } from './adminControl';
 import { getHostControl, hostAdminToken } from './hostControl';
 
-type Session = { token: string; email: string; role: string; permissions: string[]; expiresAt: number };
 type ServiceName = 'postgres' | 'fastapi' | 'tunnel';
 type ServiceAction = 'start' | 'stop' | 'restart';
 
@@ -31,12 +33,21 @@ const emptyView = (): AdminView => ({
   logTail: ''
 });
 
-export function registerAdmin(window: () => BrowserWindow | null) {
+export async function registerAdmin(window: () => BrowserWindow | null) {
+  const startup = await registerStartup(window, {
+    startDatabase: () => execute('postgres', 'start'),
+    databaseRunning: async () => (await postgresStatus()).status === 'running',
+    startWebsite: () => execute('fastapi', 'start')
+  });
+  registerSetup(window, () => execute('fastapi', 'start'), () => startup.database(true));
   const hostToken = hostAdminToken;
-  let session: Session | null = null;
+
   let logLines: string[] = [];
   const timer = setInterval(() => { void poll().catch(error => note(error instanceof Error ? error.message : 'Administration poll failed.')); }, 2000);
   app.on('before-quit', () => clearInterval(timer));
+
+  const active = new Map<ServiceName, Promise<void>>();
+  startup.begin();
 
   function note(line: string) {
     const control = getHostControl();
@@ -59,12 +70,18 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     };
   }
 
-  async function callApi(pathname: string, init?: { method?: string; body?: unknown; session?: boolean }) {
-    const headers: Record<string, string> = { accept: 'application/json', 'x-toolkit-host-admin': hostToken };
-    if (init?.session !== false && session && session.expiresAt > Date.now()) headers['x-toolkit-admin-session'] = session.token;
+  async function callApi(pathname: string, init?: { method?: string; body?: unknown }) {
+    let key = hostToken;
+    if (!getHostControl()?.controller.fastApiReady) {
+      if (app.isPackaged) throw new Error('Start the website server first.');
+      key = (await readFile(path.join(app.getPath('home'), '.schwalbe-toolkit', 'desktop-admin-key'), 'utf8')).trim();
+    }
+    const headers: Record<string, string> = {
+      accept: 'application/json', 'x-toolkit-host-admin': key, 'x-toolkit-desktop': '1',
+    };
     if (init?.body !== undefined) headers['content-type'] = 'application/json';
     const response = await fetch(`http://127.0.0.1:${FASTAPI_PORT}${pathname}`, {
-      method: init?.method ?? 'GET',
+      method: init?.method ?? 'GET', redirect: 'error',
       headers,
       body: init?.body !== undefined ? JSON.stringify(init.body) : undefined
     });
@@ -76,35 +93,27 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     return { ok: response.ok, status: response.status, body, cookie: response.headers.get('set-cookie') ?? '' };
   }
 
-  function rememberSession(cookie: string, body: unknown) {
-    const match = /toolkit_admin_session=([^;]+)/.exec(cookie);
-    const profile = body as { email?: string; role?: string; permissions?: string[] };
-    if (!match || !profile.email || !profile.role || !profile.permissions) throw new Error('The administrator sign-in did not start a session.');
-    session = { token: decodeURIComponent(match[1]), email: profile.email, role: profile.role, permissions: profile.permissions, expiresAt: Date.now() + 8 * 60 * 60 * 1000 };
-  }
-
-  function signedIn() {
-    return Boolean(session && session.expiresAt > Date.now());
-  }
-
   async function view(): Promise<AdminView> {
     const control = getHostControl();
     const next = emptyView();
     next.services = await serviceSnapshots();
     next.database = describeDatabase(control?.databaseUrl() || '');
     next.remoteEnabled = control?.snapshot().enabled ?? false;
-    next.remoteStatus = control?.snapshot().status ?? 'off';
-    next.logTail = signedIn() ? [...logLines, control?.snapshot().logTail ?? ''].filter(Boolean).join('\n') : '';
-    if (!control?.controller.fastApiReady) return next;
+    next.remoteStatus = next.remoteEnabled ? control?.snapshot().status ?? 'off' : 'off';
     try {
-      const bootstrap = await callApi('/api/admin/bootstrap', { session: false });
-      if (bootstrap.ok && bootstrap.body && typeof bootstrap.body === 'object') next.needsBootstrap = Boolean((bootstrap.body as { needsBootstrap?: boolean }).needsBootstrap);
-    } catch { /* The website server is still opening its database connection. */ }
-    if (!signedIn()) return next;
-    next.signedIn = true;
-    next.email = session?.email ?? '';
-    next.role = session?.role ?? '';
-    next.permissions = session?.permissions ?? [];
+      const response = await callApi('/api/admin/me');
+      const profile = response.body as Pick<AdminView, 'email' | 'role' | 'permissions'>;
+      if (!response.ok || profile.role !== 'admin' || !Array.isArray(profile.permissions)) return next;
+      next.signedIn = true;
+      next.email = profile.email;
+      next.role = profile.role;
+      next.permissions = profile.permissions;
+      next.logTail = [...logLines, control?.snapshot().logTail ?? ''].filter(Boolean).join('\n');
+      const api = next.services.find(service => service.name === 'fastapi');
+      if (api) { api.status = 'running'; api.detail = 'Website server connected'; }
+      const bootstrap = await callApi('/api/admin/bootstrap');
+      next.needsBootstrap = Boolean((bootstrap.body as { needsBootstrap?: boolean })?.needsBootstrap);
+    } catch { return next; }
     const [storage, backups, employees, sessions, audit] = await Promise.all([
       callApi('/api/admin/storage').catch(() => null),
       callApi('/api/admin/backups').catch(() => null),
@@ -126,37 +135,62 @@ export function registerAdmin(window: () => BrowserWindow | null) {
 
   async function serviceSnapshots(): Promise<ServiceSnapshot[]> {
     const control = getHostControl();
-    const postgres = await postgresStatus(control?.composeFile() ?? '');
+    const postgres = await postgresStatus();
     const apiUp = Boolean(control?.controller.fastApiReady);
-    const tunnel = control?.snapshot().status ?? 'off';
+    const remote = control?.snapshot();
+    const tunnel = remote?.enabled ? remote.status : 'off';
     return [
       postgres,
-      { name: 'fastapi', status: apiUp ? 'running' : control?.controller.phase === 'starting' ? 'starting' : 'stopped', detail: apiUp ? `Listening on 127.0.0.1:${FASTAPI_PORT}` : 'Website server stopped' },
-      { name: 'tunnel', status: tunnel === 'connected' ? 'running' : tunnel === 'starting' || tunnel === 'reconnecting' ? 'starting' : tunnel === 'error' ? 'error' : 'stopped', detail: control?.snapshot().error || (tunnel === 'connected' ? 'Remote website connected' : 'Remote website off') }
+      { name: 'fastapi', status: apiUp ? 'running' : control?.controller.phase === 'starting' ? 'starting' : 'stopped', detail: apiUp ? `Listening on 127.0.0.1:${FASTAPI_PORT}` : control?.controller.error || 'Website server stopped' },
+      { name: 'tunnel', status: tunnel === 'connected' ? 'running' : tunnel === 'starting' || tunnel === 'reconnecting' ? 'starting' : tunnel === 'error' ? 'error' : 'stopped', detail: tunnel === 'off' ? 'Remote website off' : remote?.error || (tunnel === 'connected' ? 'Remote website connected' : 'Connecting') }
     ];
   }
 
-  async function execute(service: ServiceName, action: ServiceAction) {
+  async function execute(service: ServiceName, action: ServiceAction): Promise<void> {
+    // Cloudflare and the local website share the same listener.
+    const target = service === 'tunnel' ? 'fastapi' : service;
+    const pending = active.get(target);
+    if (pending) {
+      await pending;
+      return execute(service, action);
+    }
+    const task = changeService(service, action);
+    active.set(target, task);
+    try { await task; } finally { active.delete(target); }
+  }
+
+  async function changeService(service: ServiceName, action: ServiceAction) {
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
+    if (action === 'start') {
+      if (service === 'fastapi' && (control.controller.fastApiReady || control.controller.phase === 'starting')) return;
+      if (service === 'tunnel' && control.snapshot().enabled &&
+          ['starting', 'connected', 'reconnecting'].includes(control.controller.phase)) return;
+      if (service === 'postgres' && (await postgresStatus()).status === 'running') {
+        if (existsSync(marker(control))) keepLinuxRunning();
+        startup.database(true);
+        return;
+      }
+    }
     if (service === 'postgres') {
-      const localUrl = fallbackLocalUrl(control);
-      await runProcess('docker', composeArgs(control.composeFile(), action), [control.databaseUrl() || localUrl, control.localDatabasePassword], {
-        ...process.env,
-        POSTGRES_PASSWORD: control.localDatabasePassword
-      });
+      await docker(control, composeArgs(control.composeFile(), action));
+      startup.database(action !== 'stop');
+      if (action === 'stop') stopInventory();
       note(`PostgreSQL ${action} finished.`);
       return;
     }
     const databaseUrl = control.databaseUrl().trim() || fallbackLocalUrl(control);
     await mkdir(path.join(control.directory, 'backups'), { recursive: true, mode: 0o700 }).catch(() => undefined);
+    if (action === 'stop') startup.websiteStopped();
     if (service === 'fastapi') {
-      if (action === 'stop' || (action === 'restart' && control.snapshot().enabled)) {
+      if (action === 'stop') {
         await control.applyEnabled(false);
       }
       if (action === 'start' || action === 'restart') {
         if (control.snapshot().enabled) await control.applyEnabled(true);
         else {
+          if (action === 'restart') control.controller.stop();
+          await waitForFreePort(FASTAPI_PORT);
           await control.controller.startApi(control.buildLaunch(databaseUrl, extras()));
           if (!control.controller.fastApiReady) throw new Error(control.controller.error || 'The website server did not start.');
         }
@@ -164,47 +198,47 @@ export function registerAdmin(window: () => BrowserWindow | null) {
       note(`Website server ${action} finished.`);
       return;
     }
-    if (action === 'stop') await control.applyEnabled(false);
-    else await control.applyEnabled(true);
+    if (action === 'stop') {
+      if (control.snapshot().enabled) await control.applyEnabled(false);
+    } else await control.applyEnabled(true);
     note(`Cloudflare Tunnel ${action} finished.`);
   }
 
-  async function enqueueOrRun(service: ServiceName, action: ServiceAction, confirm: unknown, password = '') {
+  async function enqueueOrRun(service: ServiceName, action: ServiceAction, confirm: unknown) {
     if (!confirmMatches(action, confirm)) throw new Error(`Type ${action === 'start' ? 'START' : action === 'stop' ? 'STOP' : 'RESTART'} to confirm this action.`);
     const control = getHostControl();
-    if (control?.controller.fastApiReady && signedIn()) {
-      const permission = service === 'tunnel' ? 'remote.control' : 'services.control';
-      if (!session?.permissions?.includes(permission)) throw new Error('This action requires an administrator.');
+    if (action === 'start') {
+      const current = (await view()).services.find(item => item.name === service);
+      if (current?.status === 'running' || current?.status === 'starting') return;
+    }
+    if (control?.controller.fastApiReady) {
       const queued = await callApi(`/api/admin/services/${service}/${action}`, { method: 'POST', body: { confirm } });
       if (!queued.ok) throw new Error(messageFrom(queued.body));
       await poll();
       return;
     }
-    if (action !== 'start' || (service !== 'postgres' && service !== 'fastapi')) throw new Error('Start the website server and sign in before changing services.');
-    const verifier = control?.hostVerifier() ?? '';
-    if (verifier && !checkVerifier(password, verifier)) throw new Error('Enter the administrator password to start a service while the website server is stopped.');
-    if (!verifier && password) throw new Error('Create the administrator account after the website server is running.');
+    if (action !== 'start' || (service !== 'postgres' && service !== 'fastapi')) throw new Error('Start the managed website server before changing services.');
     await execute(service, action);
-    await auditLocal(`${session?.email || 'host'} service.${action} ${service}`);
+    await auditLocal(`desktop service.${action} ${service}`);
   }
 
   async function poll() {
     const control = getHostControl();
     if (!control?.controller.fastApiReady) return;
     await applyPendingDatabase();
-    const claimed = await callApi('/api/admin/host/commands/claim', { method: 'POST', body: {}, session: false });
+    const claimed = await callApi('/api/admin/host/commands/claim', { method: 'POST', body: {} });
     const command = claimed.ok && claimed.body && typeof claimed.body === 'object' ? (claimed.body as { command?: { id: number; service: ServiceName; action: ServiceAction } | null }).command : null;
     if (command) {
       try {
         await execute(command.service, command.action);
-        await callApi(`/api/admin/host/commands/${command.id}/complete`, { method: 'POST', body: { status: 'succeeded' }, session: false });
+        await callApi(`/api/admin/host/commands/${command.id}/complete`, { method: 'POST', body: { status: 'succeeded' } });
       } catch (error) {
         const detail = error instanceof Error ? error.message : 'The service command failed.';
-        await callApi(`/api/admin/host/commands/${command.id}/complete`, { method: 'POST', body: { status: 'failed', detail }, session: false }).catch(() => undefined);
+        await callApi(`/api/admin/host/commands/${command.id}/complete`, { method: 'POST', body: { status: 'failed', detail } }).catch(() => undefined);
       }
     }
     const services = await serviceSnapshots();
-    await callApi('/api/admin/host/status', { method: 'POST', body: { services }, session: false }).catch(() => undefined);
+    await callApi('/api/admin/host/status', { method: 'POST', body: { services } }).catch(() => undefined);
   }
 
   async function applyPendingDatabase() {
@@ -216,6 +250,7 @@ export function registerAdmin(window: () => BrowserWindow | null) {
     const url = (await readFile(secret, 'utf8')).trim();
     if (!/^postgres(ql)?:\/\//.test(url)) throw new Error('The pending database connection was not a PostgreSQL URL.');
     const wasServing = control.snapshot().enabled || control.controller.fastApiReady;
+    stopInventory();
     await control.setDatabaseUrl(url);
     await rm(secret, { force: true });
     await rm(pending, { force: true });
@@ -225,7 +260,6 @@ export function registerAdmin(window: () => BrowserWindow | null) {
   }
 
   async function saveDatabase(data: Record<string, unknown>) {
-    if (!signedIn()) throw new Error('Sign in as an administrator.');
     if (!confirmMatches('migrate', data.confirm)) throw new Error('Type MIGRATE to confirm this action.');
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
@@ -256,27 +290,15 @@ export function registerAdmin(window: () => BrowserWindow | null) {
       await writeFile(path.join(control.directory, 'database-pending.secret'), url, { mode: 0o600 });
     }
     await applyPendingDatabase();
-    await auditLocal(`${session?.email} database.migrate mode=${described.mode} host=${described.host} database=${described.name}`);
+    await auditLocal(`desktop database.migrate mode=${described.mode} host=${described.host} database=${described.name}`);
   }
 
   ipcMain.handle('toolkit:admin', async (event, action: string, data?: Record<string, unknown>) => {
     const win = window();
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('Untrusted request.');
     const form = data ?? {};
-    if (action === 'bootstrap' || action === 'login') {
-      const pathName = action === 'bootstrap' ? '/api/admin/bootstrap' : '/api/admin/login';
-      const result = await callApi(pathName, { method: 'POST', body: form, session: false });
-      if (!result.ok) throw new Error(messageFrom(result.body));
-      rememberSession(result.cookie, result.body);
-      if (typeof form.password === 'string') {
-        const control = getHostControl();
-        await control?.setHostVerifier(createVerifier(form.password));
-      }
-    } else if (action === 'logout') {
-      if (getHostControl()?.controller.fastApiReady && signedIn()) await callApi('/api/admin/logout', { method: 'POST', body: {} }).catch(() => undefined);
-      session = null;
-    } else if (action === 'service') {
-      await enqueueOrRun(serviceName(form.service), serviceAction(form.serviceAction), form.confirm, typeof form.password === 'string' ? form.password : '');
+    if (action === 'service') {
+      await enqueueOrRun(serviceName(form.service), serviceAction(form.serviceAction), form.confirm);
     } else if (action === 'saveDatabase') await saveDatabase(form);
     else if (action === 'testDatabase') await testDatabase(form);
     else if (action === 'backup') await authorizedPost('/api/admin/backups', 'backup', form.confirm, { confirm: form.confirm });
@@ -291,11 +313,8 @@ export function registerAdmin(window: () => BrowserWindow | null) {
   });
 
   async function authorizedPost(pathname: string, phrase: string, confirm: unknown, body: unknown, backupId = '', method = 'POST') {
-    if (!signedIn()) throw new Error('Sign in as an administrator.');
     const expected = expectedConfirm(phrase, backupId);
     if (!expected || !confirmMatches(phrase, confirm, backupId)) throw new Error(`Type ${expected ?? 'the confirmation'} to confirm this action.`);
-    const control = getHostControl();
-    if (!control?.controller.fastApiReady) throw new Error('Start the website server before continuing.');
     const result = await callApi(pathname, { method, body });
     if (!result.ok) throw new Error(messageFrom(result.body));
   }
@@ -313,7 +332,6 @@ export function registerAdmin(window: () => BrowserWindow | null) {
   }
 
   async function testDatabase(form: Record<string, unknown>) {
-    if (!signedIn()) throw new Error('Sign in as an administrator.');
     const control = getHostControl();
     if (!control) throw new Error('Administration is not ready.');
     const mode = form.mode === 'remote' ? 'remote' : 'local';
@@ -358,10 +376,11 @@ function messageFrom(body: unknown) {
   return 'The administration service could not complete that request.';
 }
 
-async function postgresStatus(composeFile: string): Promise<ServiceSnapshot> {
-  if (!composeFile) return { name: 'postgres', status: 'stopped', detail: 'Docker Compose file was not found.' };
+async function postgresStatus(): Promise<ServiceSnapshot> {
+  const host = getHostControl();
+  if (!host) return { name: 'postgres', status: 'stopped', detail: 'Docker Compose file was not found.' };
   try {
-    const output = await capture('docker', ['compose', '-f', composeFile, 'ps', '--status', 'running', '--services']);
+    const output = await docker(host, ['compose', '-f', host.composeFile(), 'ps', '--status', 'running', '--services']);
     const running = output.split(/\r?\n/).includes('postgres');
     return { name: 'postgres', status: running ? 'running' : 'stopped', detail: running ? 'Local PostgreSQL container is running.' : 'Local PostgreSQL container is stopped.' };
   } catch {
@@ -369,29 +388,8 @@ async function postgresStatus(composeFile: string): Promise<ServiceSnapshot> {
   }
 }
 
-function capture(command: string, args: string[]) {
-  return new Promise<string>((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = '';
-    child.stdout?.on('data', chunk => { output += String(chunk); });
-    child.on('error', reject);
-    child.on('exit', code => code === 0 ? resolve(output) : reject(new Error('command failed')));
-  });
-}
-
 function fallbackLocalUrl(control: { localDatabasePassword: string } | null | undefined) {
   return localDatabaseUrl(control?.localDatabasePassword ?? '') ?? '';
-}
-
-function runProcess(command: string, args: string[], secrets: string[], env: NodeJS.ProcessEnv = process.env) {
-  return new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    const note = (chunk: unknown) => redactSecrets(String(chunk), secrets);
-    child.stdout?.on('data', note);
-    child.stderr?.on('data', note);
-    child.on('error', () => reject(new Error('The service command could not be started.')));
-    child.on('exit', code => code === 0 ? resolve() : reject(new Error('The service command failed.')));
-  });
 }
 
 function testConnection(python: string, cwd: string, databaseUrl: string) {
